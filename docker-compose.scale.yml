@@ -1,0 +1,49 @@
+# Scalability test stack:
+# Example for 2, 4, 8, or 16 DataNodes:
+#   docker compose -f docker-compose.scale.yml up -d --build --scale datanode=8
+services:
+  master:
+    build:
+      context: .
+      dockerfile: Dockerfile.master
+    ports:
+      - "8000:8000"
+    environment:
+      DFSX_HTTP_HOST: "0.0.0.0"
+      DFSX_HTTP_PORT: "8000"
+      DFSX_MASTER_DATA_DIR: "/data/master"
+      DFSX_CHUNK_SIZE: "${DFSX_CHUNK_SIZE:-262144}"
+      DFSX_REPLICATION_FACTOR: "${DFSX_REPLICATION_FACTOR:-2}"
+      DFSX_HEARTBEAT_INTERVAL: "${DFSX_HEARTBEAT_INTERVAL:-2.0}"
+      DFSX_HEARTBEAT_TIMEOUT: "${DFSX_HEARTBEAT_TIMEOUT:-6.0}"
+      DFSX_RECOVERY_INTERVAL: "${DFSX_RECOVERY_INTERVAL:-2.0}"
+    networks:
+      - dfsx-scale-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  datanode:
+    build:
+      context: .
+      dockerfile: Dockerfile.datanode
+    environment:
+      DFSX_NODE_ID: "auto"
+      DFSX_ADVERTISE_HOST: "auto"
+      DFSX_DATANODE_HOST: "0.0.0.0"
+      DFSX_DATANODE_PORT: "8001"
+      DFSX_MASTER_URL: "http://master:8000"
+      DFSX_DATA_DIR: "/data/node"
+      DFSX_HEARTBEAT_INTERVAL: "${DFSX_HEARTBEAT_INTERVAL:-2.0}"
+    depends_on:
+      master:
+        condition: service_healthy
+    networks:
+      - dfsx-scale-net
+
+networks:
+  dfsx-scale-net:
+    driver: bridge

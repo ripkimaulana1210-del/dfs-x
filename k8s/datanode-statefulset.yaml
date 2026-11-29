@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: dfsx-datanode
+  labels:
+    app: dfsx-datanode
+spec:
+  serviceName: dfsx-datanode
+  replicas: 3
+  selector:
+    matchLabels:
+      app: dfsx-datanode
+  template:
+    metadata:
+      labels:
+        app: dfsx-datanode
+    spec:
+      containers:
+        - name: datanode
+          image: dfsx-datanode:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8001
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: DFSX_NODE_ID
+              value: "$(POD_NAME)"
+            - name: DFSX_ADVERTISE_HOST
+              value: "$(POD_NAME).dfsx-datanode"
+            - name: DFSX_DATANODE_PORT
+              value: "8001"
+            - name: DFSX_MASTER_URL
+              value: "http://dfsx-master:8000"
+            - name: DFSX_DATA_DIR
+              value: "/data/node"
+          volumeMounts:
+            - name: datanode-storage
+              mountPath: /data/node
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 3
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata:
+        name: datanode-storage
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi

@@ -1,0 +1,297 @@
+"""Unit and full-stack integration tests for Orang 2 (DataNode, Heartbeat, and Peer Replication)."""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+import uvicorn
+
+from src.common.config import DataNodeConfig, MasterConfig
+from src.common.hashing import sha256_bytes
+from src.datanode.app import create_app as create_datanode_app
+from src.datanode.storage import ChecksumMismatchError, ChunkStorage, InvalidChunkIdError
+from src.master.app import create_app as create_master_app
+from src.master.metadata_db import MetadataDB
+from src.master.node_client import DataNodeClient
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: ChunkStorage and DataNodeConfig
+# ---------------------------------------------------------------------------
+
+def test_chunk_storage_atomic_io_checksum_and_cleanup(tmp_path: Path) -> None:
+    storage = ChunkStorage(str(tmp_path / "dn1"))
+
+    # Simulate stale temp file left behind before startup
+    stale_tmp = Path(storage.chunks_dir) / ".stale.123.tmp"
+    stale_tmp.write_bytes(b"incomplete")
+    storage2 = ChunkStorage(str(tmp_path / "dn1"))
+    assert not stale_tmp.exists()
+
+    payload = b"hello-dfsx-chunk"
+    digest = sha256_bytes(payload)
+    written = storage2.write_chunk("fileA_0", payload, expected_checksum=digest)
+    assert written == len(payload)
+    assert storage2.list_chunk_ids() == ["fileA_0"]
+    assert storage2.read_chunk("fileA_0") == payload
+
+    with pytest.raises(ChecksumMismatchError):
+        storage2.write_chunk("fileA_1", b"corrupt", expected_checksum=digest)
+    assert not storage2.has_chunk("fileA_1")
+
+    with pytest.raises(InvalidChunkIdError):
+        storage2.write_chunk("../escape", b"bad")
+
+    assert storage2.delete_chunk("fileA_0") is True
+    assert storage2.delete_chunk("fileA_0") is False
+    total, used, free = storage2.get_disk_stats()
+    assert total > 0 and free >= 0 and used >= 0
+
+
+def test_datanode_config_auto_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DFSX_NODE_ID", "auto")
+    monkeypatch.setenv("DFSX_ADVERTISE_HOST", "auto")
+    monkeypatch.delenv("DFSX_DATA_DIR", raising=False)
+    cfg = DataNodeConfig.from_env()
+    hostname = socket.gethostname()
+    assert cfg.node_id == f"datanode-{hostname}"
+    assert cfg.advertise_host == hostname
+    assert cfg.data_dir == f"./data/datanode-{hostname}"
+
+
+# ---------------------------------------------------------------------------
+# Integration: Real Master FastAPI + 3 Real DataNode FastAPI apps
+# ---------------------------------------------------------------------------
+
+class MultiServiceTransport(httpx.AsyncBaseTransport):
+    """Routes HTTP calls by host:port between real Master and real DataNode ASGI apps."""
+
+    def __init__(self) -> None:
+        self.routes: dict[tuple[str, int], object] = {}
+        self.offline: set[tuple[str, int]] = set()
+
+    def register(self, host: str, port: int, app: object) -> None:
+        self.routes[(host, port)] = app
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        key = (request.url.host or "", request.url.port or 80)
+        if key in self.offline or key not in self.routes:
+            raise httpx.ConnectError(f"Unreachable {key}", request=request)
+        transport = httpx.ASGITransport(app=self.routes[key])  # type: ignore[arg-type]
+        return await transport.handle_async_request(request)
+
+
+def test_real_master_and_three_real_datanodes_failover_and_rejoin(tmp_path: Path) -> None:
+    asyncio.run(_test_real_master_and_three_real_datanodes_failover_and_rejoin(tmp_path))
+
+
+async def _test_real_master_and_three_real_datanodes_failover_and_rejoin(tmp_path: Path) -> None:
+    transport = MultiServiceTransport()
+
+    master_cfg = MasterConfig(
+        data_dir=str(tmp_path / "master"),
+        chunk_size=64 * 1024,
+        replication_factor=2,
+        heartbeat_interval_sec=0.05,
+        heartbeat_timeout_sec=0.20,
+        recovery_interval_sec=0.05,
+        enable_background_recovery=True,
+    )
+    master_db = MetadataDB(master_cfg.db_path)
+    master_app = create_master_app(
+        master_cfg,
+        db=master_db,
+        node_client=DataNodeClient(client=httpx.AsyncClient(transport=transport)),
+    )
+    transport.register("master", 8000, master_app)
+
+    datanode_apps = {}
+    for i in range(1, 4):
+        nid = f"datanode-{i}"
+        dn_cfg = DataNodeConfig(
+            node_id=nid,
+            advertise_host=nid,
+            http_host="0.0.0.0",
+            http_port=8000 + i,
+            master_url="http://master:8000",
+            data_dir=str(tmp_path / nid),
+            heartbeat_interval_sec=0.05,
+            request_timeout_sec=5.0,
+            enable_heartbeat=True,
+        )
+        dn_app = create_datanode_app(
+            dn_cfg,
+            master_client=httpx.AsyncClient(transport=transport),
+            peer_client=httpx.AsyncClient(transport=transport),
+        )
+        # Seed an orphan chunk on datanode-1 disk to test startup orphan cleanup
+        if i == 1:
+            dn_app.state.storage.write_chunk("orphan_old_chunk", b"stale")
+        transport.register(nid, 8000 + i, dn_app)
+        datanode_apps[nid] = dn_app
+
+    try:
+        async with master_app.router.lifespan_context(master_app):
+            async with datanode_apps["datanode-1"].router.lifespan_context(datanode_apps["datanode-1"]):
+                async with datanode_apps["datanode-2"].router.lifespan_context(datanode_apps["datanode-2"]):
+                    async with datanode_apps["datanode-3"].router.lifespan_context(datanode_apps["datanode-3"]):
+                        async with httpx.AsyncClient(transport=transport, base_url="http://master:8000") as mc:
+                            # Startup orphan chunk on datanode-1 must have been pruned
+                            assert not datanode_apps["datanode-1"].state.storage.has_chunk("orphan_old_chunk")
+
+                            status_json = (await mc.get("/api/cluster/status")).json()
+                            assert status_json["online_nodes"] == 3
+
+                            # Upload ~200 KB file -> 4 chunks * RF=2 = 8 chunk files across disks
+                            payload = b"ORANG2-REAL-CLUSTER-" * 10240
+                            up = await mc.post(
+                                "/api/files/upload",
+                                files={"file": ("cluster_test.bin", payload, "application/octet-stream")},
+                            )
+                            assert up.status_code == 200
+                            file_id = up.json()["file"]["file_id"]
+                            assert up.json()["file"]["chunk_count"] == 4
+
+                            total_disk_chunks = sum(
+                                dn.state.storage.chunk_count() for dn in datanode_apps.values()
+                            )
+                            assert total_disk_chunks == 8
+
+                            # Simulate datanode-2 crashing
+                            await datanode_apps["datanode-2"].state.heartbeat_worker.stop()
+                            transport.offline.add(("datanode-2", 8002))
+
+                            # Wait for background recovery loop to detect OFFLINE & peer-replicate to RF=2
+                            recovered = False
+                            for _ in range(30):
+                                st = (await mc.get("/api/cluster/status")).json()
+                                if st["offline_nodes"] == 1 and st["under_replicated_chunks"] == 0:
+                                    recovered = True
+                                    break
+                                await asyncio.sleep(0.05)
+
+                            assert recovered is True
+                            assert datanode_apps["datanode-1"].state.storage.chunk_count() == 4
+                            assert datanode_apps["datanode-3"].state.storage.chunk_count() == 4
+
+                            dl = await mc.get(f"/api/files/{file_id}/download")
+                            assert dl.status_code == 200
+                            assert dl.content == payload
+
+                            # Delete file while datanode-2 is offline, then rejoin datanode-2 -> orphan cleanup!
+                            assert (await mc.delete(f"/api/files/{file_id}")).status_code == 200
+                            assert datanode_apps["datanode-1"].state.storage.chunk_count() == 0
+                            assert datanode_apps["datanode-3"].state.storage.chunk_count() == 0
+
+                            assert datanode_apps["datanode-2"].state.storage.chunk_count() > 0
+                            transport.offline.discard(("datanode-2", 8002))
+                            ok_rejoin = await datanode_apps["datanode-2"].state.heartbeat_worker.register_once()
+                            assert ok_rejoin is True
+                            assert datanode_apps["datanode-2"].state.storage.chunk_count() == 0
+    finally:
+        for dn in datanode_apps.values():
+            await dn.state.heartbeat_worker.close_client()
+            await dn.state.peer_client.aclose()
+        master_db.close()
+
+
+# ---------------------------------------------------------------------------
+# Real TCP Socket Smoke Test (Uvicorn on localhost ports)
+# ---------------------------------------------------------------------------
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def test_real_tcp_sockets_master_and_two_datanodes(tmp_path: Path) -> None:
+    asyncio.run(_test_real_tcp_sockets_master_and_two_datanodes(tmp_path))
+
+
+async def _test_real_tcp_sockets_master_and_two_datanodes(tmp_path: Path) -> None:
+    master_port = _free_port()
+    dn1_port = _free_port()
+    dn2_port = _free_port()
+
+    master_cfg = MasterConfig(
+        http_host="127.0.0.1",
+        http_port=master_port,
+        data_dir=str(tmp_path / "tcp_master"),
+        chunk_size=32 * 1024,
+        replication_factor=2,
+        heartbeat_interval_sec=0.2,
+        heartbeat_timeout_sec=2.0,
+        recovery_interval_sec=0.2,
+    )
+    master_app = create_master_app(master_cfg)
+
+    dn1_app = create_datanode_app(
+        DataNodeConfig(
+            node_id="tcp-dn-1",
+            advertise_host="127.0.0.1",
+            http_host="127.0.0.1",
+            http_port=dn1_port,
+            master_url=f"http://127.0.0.1:{master_port}",
+            data_dir=str(tmp_path / "tcp_dn1"),
+            heartbeat_interval_sec=0.2,
+            request_timeout_sec=5.0,
+            enable_heartbeat=True,
+        )
+    )
+    dn2_app = create_datanode_app(
+        DataNodeConfig(
+            node_id="tcp-dn-2",
+            advertise_host="127.0.0.1",
+            http_host="127.0.0.1",
+            http_port=dn2_port,
+            master_url=f"http://127.0.0.1:{master_port}",
+            data_dir=str(tmp_path / "tcp_dn2"),
+            heartbeat_interval_sec=0.2,
+            request_timeout_sec=5.0,
+            enable_heartbeat=True,
+        )
+    )
+
+    servers = [
+        uvicorn.Server(uvicorn.Config(master_app, host="127.0.0.1", port=master_port, log_level="warning")),
+        uvicorn.Server(uvicorn.Config(dn1_app, host="127.0.0.1", port=dn1_port, log_level="warning")),
+        uvicorn.Server(uvicorn.Config(dn2_app, host="127.0.0.1", port=dn2_port, log_level="warning")),
+    ]
+    tasks = [asyncio.create_task(srv.serve()) for srv in servers]
+
+    try:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{master_port}", timeout=5.0) as client:
+            deadline = time.monotonic() + 8.0
+            ready = False
+            while time.monotonic() < deadline:
+                try:
+                    st = (await client.get("/api/cluster/status")).json()
+                    if st["online_nodes"] == 2:
+                        ready = True
+                        break
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(0.1)
+
+            assert ready is True
+            payload = b"LIVE-TCP-SOCKET-TEST-" * 4000
+            up = await client.post(
+                "/api/files/upload",
+                files={"file": ("tcp.bin", payload, "application/octet-stream")},
+            )
+            assert up.status_code == 200
+            file_id = up.json()["file"]["file_id"]
+
+            dl = await client.get(f"/api/files/{file_id}/download")
+            assert dl.status_code == 200
+            assert dl.content == payload
+    finally:
+        for srv in servers:
+            srv.should_exit = True
+        await asyncio.gather(*tasks, return_exceptions=True)

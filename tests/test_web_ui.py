@@ -1,0 +1,46 @@
+"""Tests verifying Web UI serving and static assets on the Master Node."""
+
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+
+from src.common.config import MasterConfig
+from src.master.app import create_app
+from src.master.metadata_db import MetadataDB
+from src.master.node_client import DataNodeClient
+
+
+def test_web_ui_landing_and_static_assets() -> None:
+    asyncio.run(_test_web_ui_landing_and_static_assets())
+
+
+async def _test_web_ui_landing_and_static_assets() -> None:
+    cfg = MasterConfig(data_dir=":memory:", enable_background_recovery=False)
+    db = MetadataDB(":memory:")
+    client = DataNodeClient(client=httpx.AsyncClient())
+    app = create_app(cfg, db=db, node_client=client)
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://master") as mc:
+            index_resp = await mc.get("/")
+            assert index_resp.status_code == 200
+            assert "DFS-X Cloud Storage" in index_resp.text
+            assert "Get Started" in index_resp.text
+            assert "/static/assets/hero-bg.jpg" in index_resp.text
+
+            css_resp = await mc.get("/static/styles.css")
+            assert css_resp.status_code == 200
+            assert ".landing-screen" in css_resp.text
+
+            js_resp = await mc.get("/static/app.js")
+            assert js_resp.status_code == 200
+            assert "enterWorkspace" in js_resp.text
+
+            bg_resp = await mc.get("/static/assets/hero-bg.jpg")
+            assert bg_resp.status_code == 200
+            assert len(bg_resp.content) > 10_000
+    finally:
+        await client.close()
+        db.close()

@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DFS-X Cloud Storage</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- =================================================================== -->
+  <!-- 1. LANDING HERO SCREEN (Shown first when website opens)             -->
+  <!-- =================================================================== -->
+  <section id="landing-screen" class="landing-screen" aria-label="DFS-X Welcome">
+    <div class="landing-backdrop" style="background-image: url('/static/assets/hero-bg.jpg');"></div>
+    <div class="landing-vignette"></div>
+
+    <div class="landing-center">
+      <div class="hero-logo" aria-hidden="true">
+        <svg viewBox="0 0 80 88" width="76" height="84" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <polygon points="40,4 74,23 74,65 40,84 6,65 6,23" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" />
+          <polygon points="40,12 67,27 67,61 40,76 13,61 13,27" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.55" stroke-linejoin="round" />
+          <path d="M26 28 L37 44 L26 60 H33.5 L40.5 49.2 L47.5 60 H55 L44 44 L55 28 H47.5 L40.5 38.8 L33.5 28 Z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" />
+        </svg>
+      </div>
+
+      <h1 class="hero-title">DFS-X Cloud Storage</h1>
+      <p class="hero-subtitle">Partition, Replicate, and Recover in Real Time</p>
+
+      <button id="btn-get-started" class="hero-cta" type="button">
+        <span>Get Started</span>
+        <span class="arrow" aria-hidden="true">&rarr;</span>
+      </button>
+    </div>
+
+    <footer class="landing-footer">
+      <span id="landing-cluster-status">Checking cluster status&hellip;</span>
+    </footer>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- 2. MAIN WORKSPACE SHELL (Cloud Storage, Cluster, Benchmarks)        -->
+  <!-- =================================================================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <button id="btn-back-landing" class="brand-btn" type="button" title="Kembali ke Halaman Awal">
+          <svg viewBox="0 0 80 88" width="28" height="30" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="40,4 74,23 74,65 40,84 6,65 6,23" stroke="currentColor" stroke-width="4.5" stroke-linejoin="round" />
+            <path d="M27 29 L38 44 L27 59 H34 L40.5 49 L47 59 H54 L43 44 L54 29 H47 L40.5 39 L34 29 Z" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" />
+          </svg>
+          <div>
+            <div class="brand-name">DFS-X Cloud Storage</div>
+            <div class="brand-sub">Distributed File System &bull; Master Coordinator</div>
+          </div>
+        </button>
+
+        <nav class="nav-tabs" aria-label="Navigasi Utama">
+          <button class="nav-tab active" data-view="storage" type="button">Cloud Storage</button>
+          <button class="nav-tab" data-view="cluster" type="button">Cluster &amp; Fault Recovery</button>
+          <button class="nav-tab" data-view="benchmarks" type="button">Benchmark Analytics</button>
+        </nav>
+
+        <div class="topbar-right">
+          <div id="topbar-health-pill" class="health-pill">
+            <span class="dot"></span>
+            <span id="topbar-health-text">Connecting...</span>
+          </div>
+          <button id="btn-quick-upload" class="btn btn-primary" type="button">+ Upload File</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- KPI Summary Bar -->
+      <section class="kpi-grid" aria-label="Ringkasan Klaster">
+        <div class="kpi-card">
+          <div class="kpi-label">Total File Tersimpan</div>
+          <div class="kpi-value" id="kpi-total-files">0</div>
+          <div class="kpi-meta" id="kpi-total-chunks">0 chunks terpartisi</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Kapasitas Storage Klaster</div>
+          <div class="kpi-value" id="kpi-storage-free">0 B</div>
+          <div class="kpi-meta" id="kpi-storage-total">dari 0 B tersedia</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Data Nodes Online</div>
+          <div class="kpi-value" id="kpi-nodes-online">0 / 0</div>
+          <div class="kpi-meta" id="kpi-rf-info">Replication Factor = 2</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Under-Replicated Chunks</div>
+          <div class="kpi-value" id="kpi-under-rep">0</div>
+          <div class="kpi-meta" id="kpi-under-rep-note">Seluruh replika sehat</div>
+        </div>
+      </section>
+
+      <!-- VIEW 1: CLOUD STORAGE (My Files) -->
+      <section id="view-storage" class="view-panel">
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <input id="file-input" type="file" multiple class="sr-only" />
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <div class="dropzone-title">Tarik &amp; lepas berkas ke sini, atau klik untuk memilih file</div>
+          <div class="dropzone-sub" id="dropzone-config-hint">
+            Setiap file otomatis dipartisi menjadi chunk 256 KB, diverifikasi SHA-256, dan direplikasi paralel (RF = 2).
+          </div>
+          <div id="upload-progress-wrap" class="upload-progress hidden">
+            <div class="upload-progress-bar"><div id="upload-progress-fill" class="upload-progress-fill"></div></div>
+            <span id="upload-progress-text" class="upload-progress-text">Mengunggah...</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Daftar Berkas Cloud Storage</h2>
+              <p class="card-sub">Klik baris berkas atau tombol Inspect untuk melihat distribusi chunk dan replika antar Data Node.</p>
+            </div>
+            <div class="toolbar">
+              <input id="search-files" type="search" class="input" placeholder="Cari nama file..." />
+              <select id="filter-health" class="select" aria-label="Filter kesehatan file">
+                <option value="ALL">Semua Status</option>
+                <option value="HEALTHY">HEALTHY</option>
+                <option value="DEGRADED">DEGRADED</option>
+                <option value="UNAVAILABLE">UNAVAILABLE</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nama Berkas</th>
+                  <th>Ukuran</th>
+                  <th>Chunks</th>
+                  <th>RF</th>
+                  <th>Status</th>
+                  <th>SHA-256</th>
+                  <th class="text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="files-tbody">
+                <tr>
+                  <td colspan="7" class="empty-cell">Memuat daftar berkas...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: CLUSTER & FAULT RECOVERY MONITOR -->
+      <section id="view-cluster" class="view-panel hidden">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Topologi &amp; Kesehatan Cluster (1 Master + Data Nodes)</h2>
+              <p class="card-sub">Pembaruan otomatis setiap 2 detik melalui heartbeat worker.</p>
+            </div>
+            <button id="btn-trigger-recovery" class="btn btn-primary" type="button">
+              Jalankan Pengecekan Recovery
+            </button>
+          </div>
+
+          <div class="topology-master-bar">
+            <div class="master-badge">
+              <span class="badge badge-online">MASTER ONLINE</span>
+              <strong>Master Coordinator Node</strong>
+              <span class="mono muted" id="master-config-summary">Chunk 256 KB &bull; RF = 2</span>
+            </div>
+          </div>
+
+          <div id="nodes-grid" class="nodes-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Live Fault Detection &amp; Recovery Timeline</h2>
+              <p class="card-sub">Log peristiwa dari <code>GET /api/cluster/events</code> (deteksi node offline, auto re-replication, dan read-repair).</p>
+            </div>
+            <span class="mono muted" id="events-count">0 events</span>
+          </div>
+          <div id="events-list" class="events-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: BENCHMARK ANALYTICS -->
+      <section id="view-benchmarks" class="view-panel hidden">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Evaluasi Performansi Sistem (Bagian F UAS)</h2>
+              <p class="card-sub">Menampilkan hasil pengujian riil 100 berkas (50 MB), Speedup, Efficiency, Fault Tolerance, dan Scalability (2/4/8/16 node).</p>
+            </div>
+            <button id="btn-reload-benchmarks" class="btn btn-secondary" type="button">Muat Ulang Hasil</button>
+          </div>
+          <div id="benchmark-content" class="benchmark-body"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- 3. SLIDE-OVER CHUNK & REPLICA INSPECTOR DRAWER                      -->
+  <!-- =================================================================== -->
+  <div id="inspector-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="inspector-drawer" class="drawer hidden" aria-label="File and Chunk Inspector">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-eyebrow">File &amp; Chunk Replication Inspector</div>
+        <h3 id="drawer-filename" class="drawer-title">-</h3>
+      </div>
+      <button id="btn-close-drawer" class="icon-btn" type="button" aria-label="Tutup">&times;</button>
+    </div>
+
+    <div class="drawer-body">
+      <div id="drawer-meta" class="drawer-meta-grid"></div>
+      <div class="drawer-actions">
+        <button id="drawer-btn-download" class="btn btn-primary" type="button">Download &amp; Verifikasi</button>
+        <button id="drawer-btn-delete" class="btn btn-danger" type="button">Hapus File</button>
+      </div>
+      <h4 class="section-label">Pemetaan Partisi Chunk &amp; Lokasi Replika</h4>
+      <div id="drawer-chunks" class="chunks-list"></div>
+    </div>
+  </aside>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

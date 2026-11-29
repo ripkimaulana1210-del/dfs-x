@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dfsx-master-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dfsx-master
+  labels:
+    app: dfsx-master
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dfsx-master
+  template:
+    metadata:
+      labels:
+        app: dfsx-master
+    spec:
+      containers:
+        - name: master
+          image: dfsx-master:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: DFSX_MASTER_DATA_DIR
+              value: "/data/master"
+            - name: DFSX_CHUNK_SIZE
+              value: "262144"
+            - name: DFSX_REPLICATION_FACTOR
+              value: "2"
+            - name: DFSX_HEARTBEAT_INTERVAL
+              value: "2.0"
+            - name: DFSX_HEARTBEAT_TIMEOUT
+              value: "6.0"
+          volumeMounts:
+            - name: master-storage
+              mountPath: /data/master
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+      volumes:
+        - name: master-storage
+          persistentVolumeClaim:
+            claimName: dfsx-master-pvc

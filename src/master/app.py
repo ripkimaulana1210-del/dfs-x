@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, File, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from src.common.config import MasterConfig
 from src.common.schemas import (
@@ -153,5 +156,23 @@ def create_app(
     @app.get("/metrics", response_class=PlainTextResponse)
     async def metrics() -> PlainTextResponse:
         return PlainTextResponse(service.render_prometheus_metrics(), media_type="text/plain")
+
+    @app.get("/api/benchmarks/latest")
+    async def latest_benchmarks() -> dict[str, object]:
+        bench_file = Path("benchmarks/results/latest.json")
+        if not bench_file.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No benchmark results available yet.",
+            )
+        return json.loads(bench_file.read_text(encoding="utf-8"))
+
+    web_dir = Path(__file__).resolve().parent.parent / "web"
+    if web_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=str(web_dir)), name="static")
+
+        @app.get("/", include_in_schema=False)
+        async def web_index() -> FileResponse:
+            return FileResponse(web_dir / "index.html")
 
     return app
