@@ -408,6 +408,24 @@ async function triggerRecovery() {
   }
 }
 
+async function verifyClusterConsistency() {
+  const btn = document.getElementById("btn-verify-cluster");
+  btn.disabled = true;
+  try {
+    const res = await fetchJson("/api/cluster/verify", { method: "POST" });
+    const hasAnomaly = res.corrupted_found > 0 || res.missing_found > 0;
+    showToast(
+      `Audit SHA-256 (${res.elapsed_ms.toFixed(1)} ms): verified=${res.chunks_verified}/${res.nodes_checked} node, corrupt=${res.corrupted_found}, missing=${res.missing_found}, healed=${res.recovered_replicas}`,
+      hasAnomaly && res.recovered_replicas < res.corrupted_found + res.missing_found
+    );
+    await refreshAll();
+  } catch (err) {
+    showToast(`Audit konsistensi error: ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function loadBenchmarks() {
   const target = document.getElementById("benchmark-content");
   try {
@@ -416,13 +434,80 @@ async function loadBenchmarks() {
       target.innerHTML = `
         <div class="benchmark-empty">
           <p><strong>Belum ada data hasil benchmark.</strong></p>
-          <p class="muted" style="font-size:13px;">Jalankan skrip benchmark Orang 3 untuk menghasilkan laporan performa 100 berkas (50 MB), Speedup, Fault Tolerance, dan Scalability (2, 4, 8, 16 node).</p>
+          <p class="muted" style="font-size:13px;">Jalankan <code>python benchmarks/run_benchmarks.py</code> untuk menghasilkan laporan performa 100 berkas (50 MB), Speedup, Fault Tolerance, dan Scalability (2, 4, 8, 16 node).</p>
         </div>
       `;
       return;
     }
     const data = await resp.json();
-    target.innerHTML = `<pre class="mono" style="font-size:12px; overflow:auto; margin:0;">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+    const e1 = data.exp1_100_files_50mb;
+    const e2 = data.exp2_fault_tolerance;
+    const e3 = data.exp3_scalability;
+
+    target.innerHTML = `
+      <div style="display:flex; flex-direction:column; gap:20px;">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Throughput Paralel (50 MB)</div>
+            <div class="kpi-value mono">${e1.parallel.upload.throughput_mb_s} MB/s</div>
+            <div class="kpi-meta">Upload &bull; Download: ${e1.parallel.download.throughput_mb_s} MB/s</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Speedup Ratio (100 File)</div>
+            <div class="kpi-value mono">${e1.upload_speedup}x / ${e1.download_speedup}x</div>
+            <div class="kpi-meta">Efficiency: ${(e1.upload_efficiency * 100).toFixed(1)}% Up / ${(e1.download_efficiency * 100).toFixed(1)}% Down</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Fault Recovery (Kill 1 Node)</div>
+            <div class="kpi-value mono">${e2.total_failover_recovery_sec}s</div>
+            <div class="kpi-meta">Peer transfer: ${e2.re_replication_exec_ms} ms &bull; Integritas: ${e2.integrity_after_recovery_pct}%</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Master API Latency</div>
+            <div class="kpi-value mono">${e1.master_api_latency_ms} ms</div>
+            <div class="kpi-meta">Chunk ${e1.chunk_size_kb} KB &bull; RF = ${e1.replication_factor}</div>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="border:1px solid var(--border); border-radius:10px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Skala Node (P)</th>
+                <th>Waktu Upload (dtk)</th>
+                <th>Throughput Upload</th>
+                <th>Speedup Upload</th>
+                <th>Efficiency Upload</th>
+                <th>Throughput Download</th>
+                <th>Speedup Download</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${e3.runs
+                .map(
+                  (r) => `
+                  <tr>
+                    <td class="mono"><strong>${r.nodes} Nodes</strong></td>
+                    <td class="mono">${r.upload_time_sec} s</td>
+                    <td class="mono">${r.upload_throughput_mb_s} MB/s</td>
+                    <td class="mono">${r.upload_speedup}x</td>
+                    <td class="mono">${(r.upload_efficiency * 100).toFixed(1)}%</td>
+                    <td class="mono">${r.download_throughput_mb_s} MB/s</td>
+                    <td class="mono">${r.download_speedup}x</td>
+                  </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:16px;">
+          <img src="/benchmarks-img/fig_throughput_access_time.png" alt="Throughput dan Waktu Akses" style="width:100%; border:1px solid var(--border); border-radius:10px;" onerror="this.style.display='none'" />
+          <img src="/benchmarks-img/fig_scalability_2_4_8_16.png" alt="Scalability 2-16 Nodes" style="width:100%; border:1px solid var(--border); border-radius:10px;" onerror="this.style.display='none'" />
+          <img src="/benchmarks-img/fig_fault_recovery.png" alt="Fault Recovery" style="width:100%; border:1px solid var(--border); border-radius:10px;" onerror="this.style.display='none'" />
+        </div>
+      </div>
+    `;
   } catch (_) {
     target.innerHTML = `<div class="benchmark-empty">Gagal memuat data benchmark.</div>`;
   }
@@ -482,6 +567,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("btn-close-drawer").addEventListener("click", closeInspector);
   document.getElementById("inspector-backdrop").addEventListener("click", closeInspector);
+  document.getElementById("btn-verify-cluster").addEventListener("click", verifyClusterConsistency);
   document.getElementById("btn-trigger-recovery").addEventListener("click", triggerRecovery);
   document.getElementById("btn-reload-benchmarks").addEventListener("click", loadBenchmarks);
 

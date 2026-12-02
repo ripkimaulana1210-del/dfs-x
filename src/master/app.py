@@ -16,6 +16,7 @@ from src.common.config import MasterConfig
 from src.common.schemas import (
     ClusterEventsResponse,
     ClusterStatusResponse,
+    ClusterVerifyResponse,
     DeleteFileResponse,
     FileListResponse,
     FileMetadataResponse,
@@ -153,6 +154,10 @@ def create_app(
     async def trigger_recovery() -> RecoveryRunResponse:
         return await service.trigger_recovery()
 
+    @app.post("/api/cluster/verify", response_model=ClusterVerifyResponse)
+    async def verify_cluster() -> ClusterVerifyResponse:
+        return await service.verify_cluster_consistency()
+
     @app.get("/metrics", response_class=PlainTextResponse)
     async def metrics() -> PlainTextResponse:
         return PlainTextResponse(service.render_prometheus_metrics(), media_type="text/plain")
@@ -166,6 +171,10 @@ def create_app(
                 detail="No benchmark results available yet.",
             )
         return json.loads(bench_file.read_text(encoding="utf-8"))
+
+    bench_dir = Path("benchmarks/results")
+    if bench_dir.is_dir():
+        app.mount("/benchmarks-img", StaticFiles(directory=str(bench_dir)), name="benchmarks_img")
 
     web_dir = Path(__file__).resolve().parent.parent / "web"
     if web_dir.is_dir():

@@ -13,6 +13,7 @@ from src.common.hashing import sha256_bytes, split_bytes_into_chunks
 from src.common.schemas import (
     ClusterEventsResponse,
     ClusterStatusResponse,
+    ClusterVerifyResponse,
     DeleteFileResponse,
     FileListResponse,
     FileMetadataResponse,
@@ -288,6 +289,64 @@ class MasterService:
 
     async def trigger_recovery(self) -> RecoveryRunResponse:
         return await self.recovery_manager.run_once()
+
+    async def verify_cluster_consistency(self) -> ClusterVerifyResponse:
+        """Audit SHA-256 checksums across all ONLINE DataNodes and auto-heal discrepancies."""
+        started = time.perf_counter()
+        online_by_id = {n.node_id: n for n in self.db.list_nodes(online_only=True)}
+        expected_map = self.db.get_expected_chunks_by_online_node()
+
+        nodes_checked = 0
+        chunks_verified = 0
+        corrupted_found = 0
+        missing_found = 0
+
+        async def _audit_node(node: NodeRecord, expected: list[tuple[str, str]]) -> tuple[str, list[str], list[str], int]:
+            resp = await self.node_client.verify_chunks(node, expected)
+            return node.node_id, resp.corrupted_chunks, resp.missing_chunks, len(expected)
+
+        coros = [
+            _audit_node(online_by_id[nid], pairs)
+            for nid, pairs in expected_map.items()
+            if nid in online_by_id and pairs
+        ]
+        if coros:
+            outcomes = await asyncio.gather(*coros, return_exceptions=True)
+            for out in outcomes:
+                if isinstance(out, Exception):
+                    continue
+                nid, corrupted, missing, count = out
+                nodes_checked += 1
+                chunks_verified += count
+                for cid in corrupted:
+                    self.db.mark_replica_corrupt(cid, nid)
+                    corrupted_found += 1
+                for cid in missing:
+                    self.db.remove_missing_replica(cid, nid)
+                    missing_found += 1
+
+        recovered_replicas = 0
+        if corrupted_found > 0 or missing_found > 0:
+            rec = await self.recovery_manager.run_once()
+            recovered_replicas = rec.replicated_success
+
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        self.db.record_event(
+            event_type="CONSISTENCY_AUDIT_COMPLETED",
+            detail=(
+                f"Verified {chunks_verified} replicas on {nodes_checked} nodes: "
+                f"corrupt={corrupted_found}, missing={missing_found}, healed={recovered_replicas}"
+            ),
+            duration_ms=elapsed_ms,
+        )
+        return ClusterVerifyResponse(
+            nodes_checked=nodes_checked,
+            chunks_verified=chunks_verified,
+            corrupted_found=corrupted_found,
+            missing_found=missing_found,
+            recovered_replicas=recovered_replicas,
+            elapsed_ms=elapsed_ms,
+        )
 
     def render_prometheus_metrics(self) -> str:
         status_resp = self.get_cluster_status()

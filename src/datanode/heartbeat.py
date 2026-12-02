@@ -35,6 +35,7 @@ class HeartbeatWorker:
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(config.request_timeout_sec),
+            trust_env=False,
         )
         self._registered = False
         self._interval_sec = config.heartbeat_interval_sec

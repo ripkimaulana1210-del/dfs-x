@@ -61,6 +61,30 @@ class ReplicateChunkResponse(BaseModel):
     elapsed_ms: float = 0.0
 
 
+class ChunkChecksumSpec(BaseModel):
+    chunk_id: str
+    checksum: str
+
+
+class VerifyChunksRequest(BaseModel):
+    expected: list[ChunkChecksumSpec] = Field(default_factory=list)
+
+
+class VerifyChunksResponse(BaseModel):
+    healthy_chunks: list[str] = Field(default_factory=list)
+    corrupted_chunks: list[str] = Field(default_factory=list)
+    missing_chunks: list[str] = Field(default_factory=list)
+
+
+class ClusterVerifyResponse(BaseModel):
+    nodes_checked: int
+    chunks_verified: int
+    corrupted_found: int
+    missing_found: int
+    recovered_replicas: int
+    elapsed_ms: float
+
+
 # ---------------------------------------------------------------------------
 # Master <-> Web UI / Benchmark Client Contract (for Orang 3)
 # ---------------------------------------------------------------------------

@@ -714,6 +714,40 @@ class MetadataDB:
                 timestamp_ms=int(ts * 1000),
             )
 
+    def remove_missing_replica(self, chunk_id: str, node_id: str) -> None:
+        ts = time.time()
+        with self._lock, self._conn:
+            self._conn.execute(
+                "DELETE FROM chunk_replicas WHERE chunk_id = ? AND node_id = ?",
+                (chunk_id, node_id),
+            )
+            self._insert_event_unlocked(
+                event_type="REPLICA_MISSING",
+                detail=f"Chunk {chunk_id} missing from {node_id} disk during audit; removed replica record",
+                node_id=node_id,
+                chunk_id=chunk_id,
+                timestamp_ms=int(ts * 1000),
+            )
+
+    def get_expected_chunks_by_online_node(self) -> dict[str, list[tuple[str, str]]]:
+        """Return expected (chunk_id, sha256) pairs per ONLINE node for active consistency audits."""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT cr.node_id, c.chunk_id, c.checksum
+                FROM chunk_replicas cr
+                JOIN chunks c ON c.chunk_id = cr.chunk_id
+                JOIN files f ON f.file_id = c.file_id
+                JOIN nodes n ON n.node_id = cr.node_id
+                WHERE f.status = 'COMMITTED' AND n.status = 'ONLINE'
+                ORDER BY cr.node_id ASC, c.chunk_id ASC
+                """
+            ).fetchall()
+            grouped: dict[str, list[tuple[str, str]]] = {}
+            for r in rows:
+                grouped.setdefault(r["node_id"], []).append((r["chunk_id"], r["checksum"]))
+            return grouped
+
     def get_chunk_counts_by_node(self) -> dict[str, int]:
         with self._lock:
             rows = self._conn.execute(

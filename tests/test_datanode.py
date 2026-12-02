@@ -266,7 +266,7 @@ async def _test_real_tcp_sockets_master_and_two_datanodes(tmp_path: Path) -> Non
     tasks = [asyncio.create_task(srv.serve()) for srv in servers]
 
     try:
-        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{master_port}", timeout=5.0) as client:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{master_port}", timeout=5.0, trust_env=False) as client:
             deadline = time.monotonic() + 8.0
             ready = False
             while time.monotonic() < deadline:
@@ -287,6 +287,117 @@ async def _test_real_tcp_sockets_master_and_two_datanodes(tmp_path: Path) -> Non
             )
             assert up.status_code == 200
             file_id = up.json()["file"]["file_id"]
+
+            dl = await client.get(f"/api/files/{file_id}/download")
+            assert dl.status_code == 200
+            assert dl.content == payload
+    finally:
+        for srv in servers:
+            srv.should_exit = True
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def test_active_consistency_verify_heals_corrupted_and_missing_chunks(tmp_path: Path) -> None:
+    asyncio.run(_test_active_consistency_verify_heals_corrupted_and_missing_chunks(tmp_path))
+
+
+async def _test_active_consistency_verify_heals_corrupted_and_missing_chunks(tmp_path: Path) -> None:
+    master_port = _free_port()
+    dn1_port = _free_port()
+    dn2_port = _free_port()
+    dn3_port = _free_port()
+
+    master_cfg = MasterConfig(
+        http_host="127.0.0.1",
+        http_port=master_port,
+        data_dir=str(tmp_path / "verify_master"),
+        chunk_size=32 * 1024,
+        replication_factor=2,
+        heartbeat_interval_sec=0.2,
+        heartbeat_timeout_sec=3.0,
+        recovery_interval_sec=5.0,
+    )
+    master_app = create_master_app(master_cfg)
+
+    def _make_dn(node_id: str, port: int) -> Any:
+        return create_datanode_app(
+            DataNodeConfig(
+                node_id=node_id,
+                advertise_host="127.0.0.1",
+                http_host="127.0.0.1",
+                http_port=port,
+                master_url=f"http://127.0.0.1:{master_port}",
+                data_dir=str(tmp_path / f"verify_{node_id}"),
+                heartbeat_interval_sec=0.2,
+                request_timeout_sec=5.0,
+                enable_heartbeat=True,
+            )
+        )
+
+    dn1_app = _make_dn("verify-dn-1", dn1_port)
+    dn2_app = _make_dn("verify-dn-2", dn2_port)
+    dn3_app = _make_dn("verify-dn-3", dn3_port)
+
+    servers = [
+        uvicorn.Server(uvicorn.Config(master_app, host="127.0.0.1", port=master_port, log_level="warning")),
+        uvicorn.Server(uvicorn.Config(dn1_app, host="127.0.0.1", port=dn1_port, log_level="warning")),
+        uvicorn.Server(uvicorn.Config(dn2_app, host="127.0.0.1", port=dn2_port, log_level="warning")),
+        uvicorn.Server(uvicorn.Config(dn3_app, host="127.0.0.1", port=dn3_port, log_level="warning")),
+    ]
+    tasks = [asyncio.create_task(srv.serve()) for srv in servers]
+
+    try:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{master_port}", timeout=10.0, trust_env=False) as client:
+            deadline = time.monotonic() + 8.0
+            ready = False
+            while time.monotonic() < deadline:
+                try:
+                    st = (await client.get("/api/cluster/status")).json()
+                    if st["online_nodes"] == 3:
+                        ready = True
+                        break
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(0.1)
+
+            assert ready is True
+            payload = b"VERIFY-CONSISTENCY-CHECK-" * 6000
+            up = await client.post(
+                "/api/files/upload",
+                files={"file": ("verify_test.bin", payload, "application/octet-stream")},
+            )
+            assert up.status_code == 200
+            file_id = up.json()["file"]["file_id"]
+
+            all_bins = [
+                p
+                for dn in (dn1_app, dn2_app, dn3_app)
+                for p in sorted(Path(dn.state.storage.chunks_dir).glob("*.bin"))
+            ]
+            total_replicas = len(all_bins)
+            assert total_replicas >= 4
+
+            target_corrupt = all_bins[0]
+            target_missing = next(p for p in all_bins[1:] if p.stem != target_corrupt.stem)
+            target_corrupt.write_bytes(b"SILENT-BIT-ROT-CORRUPTION" * 16)
+            target_missing.unlink()
+
+            verify_resp = await client.post("/api/cluster/verify")
+            assert verify_resp.status_code == 200
+            verify_res = verify_resp.json()
+            assert verify_res["nodes_checked"] == 3
+            assert verify_res["chunks_verified"] == total_replicas
+            assert verify_res["corrupted_found"] == 1
+            assert verify_res["missing_found"] == 1
+            assert verify_res["recovered_replicas"] == 2
+
+            verify_resp2 = await client.post("/api/cluster/verify")
+            assert verify_resp2.status_code == 200
+            verify_res2 = verify_resp2.json()
+            assert verify_res2["corrupted_found"] == 0
+            assert verify_res2["missing_found"] == 0
+            assert verify_res2["recovered_replicas"] == 0
+            assert verify_res2["chunks_verified"] == total_replicas
 
             dl = await client.get(f"/api/files/{file_id}/download")
             assert dl.status_code == 200

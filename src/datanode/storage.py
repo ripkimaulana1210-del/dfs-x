@@ -110,3 +110,20 @@ class ChunkStorage:
     def get_disk_stats(self) -> tuple[int, int, int]:
         usage = shutil.disk_usage(self.chunks_dir)
         return int(usage.total), int(usage.used), int(usage.free)
+
+    def verify_chunks(self, expected: list[tuple[str, str]]) -> tuple[list[str], list[str], list[str]]:
+        """Verify local chunks against expected (chunk_id, sha256) pairs."""
+        healthy: list[str] = []
+        corrupted: list[str] = []
+        missing: list[str] = []
+        for chunk_id, expected_sha in expected:
+            try:
+                data = self.read_chunk(chunk_id)
+            except (FileNotFoundError, InvalidChunkIdError):
+                missing.append(chunk_id)
+                continue
+            if sha256_bytes(data) == expected_sha:
+                healthy.append(chunk_id)
+            else:
+                corrupted.append(chunk_id)
+        return healthy, corrupted, missing

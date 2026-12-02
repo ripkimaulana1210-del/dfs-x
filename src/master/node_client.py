@@ -5,7 +5,13 @@ from __future__ import annotations
 import httpx
 
 from src.common.hashing import sha256_bytes
-from src.common.schemas import ReplicateChunkRequest, ReplicateChunkResponse
+from src.common.schemas import (
+    ChunkChecksumSpec,
+    ReplicateChunkRequest,
+    ReplicateChunkResponse,
+    VerifyChunksRequest,
+    VerifyChunksResponse,
+)
 from src.master.metadata_db import NodeRecord
 
 
@@ -38,6 +44,7 @@ class DataNodeClient:
         self._client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(timeout_sec),
             limits=httpx.Limits(max_connections=128, max_keepalive_connections=40),
+            trust_env=False,
         )
 
     async def close(self) -> None:
@@ -152,3 +159,23 @@ class DataNodeClient:
             return resp.status_code in (200, 204, 404)
         except httpx.HTTPError:
             return False
+
+    async def verify_chunks(
+        self,
+        node: NodeRecord,
+        expected: list[tuple[str, str]],
+    ) -> VerifyChunksResponse:
+        url = f"{self._base_url(node.host, node.port)}/internal/verify"
+        payload = VerifyChunksRequest(
+            expected=[ChunkChecksumSpec(chunk_id=cid, checksum=sha) for cid, sha in expected]
+        )
+        try:
+            resp = await self._client.post(url, json=payload.model_dump())
+        except httpx.HTTPError as exc:
+            raise DataNodeClientError(f"Failed verify RPC on {node.node_id}: {exc}") from exc
+
+        if resp.status_code >= 300:
+            raise DataNodeClientError(
+                f"DataNode {node.node_id} failed /internal/verify: HTTP {resp.status_code}"
+            )
+        return VerifyChunksResponse.model_validate(resp.json())

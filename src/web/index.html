@@ -164,9 +164,14 @@
               <h2 class="card-title">Topologi &amp; Kesehatan Cluster (1 Master + Data Nodes)</h2>
               <p class="card-sub">Pembaruan otomatis setiap 2 detik melalui heartbeat worker.</p>
             </div>
-            <button id="btn-trigger-recovery" class="btn btn-primary" type="button">
-              Jalankan Pengecekan Recovery
-            </button>
+            <div class="toolbar">
+              <button id="btn-verify-cluster" class="btn btn-secondary" type="button">
+                Audit Konsistensi (SHA-256)
+              </button>
+              <button id="btn-trigger-recovery" class="btn btn-primary" type="button">
+                Jalankan Pengecekan Recovery
+              </button>
+            </div>
           </div>
 
           <div class="topology-master-bar">

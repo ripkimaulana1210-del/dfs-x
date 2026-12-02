@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -11,7 +12,12 @@ from fastapi import FastAPI, HTTPException, Request, Response, status
 
 from src.common.config import DataNodeConfig
 from src.common.hashing import sha256_bytes
-from src.common.schemas import ReplicateChunkRequest, ReplicateChunkResponse
+from src.common.schemas import (
+    ReplicateChunkRequest,
+    ReplicateChunkResponse,
+    VerifyChunksRequest,
+    VerifyChunksResponse,
+)
 from src.datanode.heartbeat import HeartbeatWorker
 from src.datanode.storage import ChecksumMismatchError, ChunkStorage, InvalidChunkIdError
 
@@ -29,6 +35,7 @@ def create_app(
     p_client = peer_client or httpx.AsyncClient(
         timeout=httpx.Timeout(cfg.request_timeout_sec),
         limits=httpx.Limits(max_connections=64, max_keepalive_connections=20),
+        trust_env=False,
     )
     hb_worker = HeartbeatWorker(cfg, chunk_storage, client=master_client)
 
@@ -69,7 +76,9 @@ def create_app(
         data = await request.body()
         expected_checksum = request.headers.get("X-Chunk-Checksum")
         try:
-            written = chunk_storage.write_chunk(chunk_id, data, expected_checksum=expected_checksum)
+            written = await asyncio.to_thread(
+                chunk_storage.write_chunk, chunk_id, data, expected_checksum=expected_checksum
+            )
         except InvalidChunkIdError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except ChecksumMismatchError as exc:
@@ -79,7 +88,7 @@ def create_app(
     @app.get("/internal/chunks/{chunk_id}")
     async def retrieve_chunk(chunk_id: str) -> Response:
         try:
-            data = chunk_storage.read_chunk(chunk_id)
+            data = await asyncio.to_thread(chunk_storage.read_chunk, chunk_id)
         except InvalidChunkIdError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except FileNotFoundError as exc:
@@ -93,16 +102,26 @@ def create_app(
     @app.delete("/internal/chunks/{chunk_id}")
     async def delete_chunk(chunk_id: str) -> dict[str, object]:
         try:
-            deleted = chunk_storage.delete_chunk(chunk_id)
+            deleted = await asyncio.to_thread(chunk_storage.delete_chunk, chunk_id)
         except InvalidChunkIdError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return {"ok": True, "deleted": deleted}
+
+    @app.post("/internal/verify", response_model=VerifyChunksResponse)
+    async def verify_chunks(req: VerifyChunksRequest) -> VerifyChunksResponse:
+        pairs = [(item.chunk_id, item.checksum) for item in req.expected]
+        healthy, corrupted, missing = await asyncio.to_thread(chunk_storage.verify_chunks, pairs)
+        return VerifyChunksResponse(
+            healthy_chunks=healthy,
+            corrupted_chunks=corrupted,
+            missing_chunks=missing,
+        )
 
     @app.post("/internal/replicate", response_model=ReplicateChunkResponse)
     async def replicate_chunk(req: ReplicateChunkRequest) -> ReplicateChunkResponse:
         started = time.perf_counter()
         try:
-            data = chunk_storage.read_chunk(req.chunk_id)
+            data = await asyncio.to_thread(chunk_storage.read_chunk, req.chunk_id)
         except (InvalidChunkIdError, FileNotFoundError) as exc:
             return ReplicateChunkResponse(ok=False, error=str(exc))
 
