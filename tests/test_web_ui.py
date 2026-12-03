@@ -48,6 +48,23 @@ async def _test_web_ui_landing_and_static_assets() -> None:
             bg_resp = await mc.get("/static/assets/hero-bg.jpg")
             assert bg_resp.status_code == 200
             assert len(bg_resp.content) > 10_000
+
+            bench_resp = await mc.get("/api/benchmarks/latest")
+            assert bench_resp.status_code == 200
+            assert "exp1_100_files_50mb" in bench_resp.json()
+
+            chart_resp = await mc.get("/benchmarks-img/fig_throughput_access_time.png")
+            assert chart_resp.status_code == 200
+            assert chart_resp.content.startswith(b"\x89PNG")
+
+            metrics_resp = await mc.get("/metrics")
+            assert metrics_resp.status_code == 200
+            assert "dfsx_nodes_total" in metrics_resp.text
+            assert "dfsx_under_replicated_chunks" in metrics_resp.text
+
+            recover_resp = await mc.post("/api/cluster/recover")
+            assert recover_resp.status_code == 200
+            assert recover_resp.json()["replicated_failed"] == 0
     finally:
         await client.close()
         db.close()

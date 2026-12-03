@@ -213,6 +213,14 @@ function renderClusterStatus() {
               <div class="label">Heartbeat</div>
               <div class="val mono">${n.seconds_since_heartbeat.toFixed(1)}s ago</div>
             </div>
+            <div class="metric-box" title="Total dikirim: ${formatBytes(n.net_bytes_sent || 0)}">
+              <div class="label">Net TX</div>
+              <div class="val mono">${n.status === "ONLINE" ? `${(n.net_tx_kbps || 0).toFixed(1)} KB/s` : "-"}</div>
+            </div>
+            <div class="metric-box" title="Total diterima: ${formatBytes(n.net_bytes_recv || 0)}">
+              <div class="label">Net RX</div>
+              <div class="val mono">${n.status === "ONLINE" ? `${(n.net_rx_kbps || 0).toFixed(1)} KB/s` : "-"}</div>
+            </div>
           </div>
           <div>
             <div style="display:flex; justify-content:space-between; font-size:12px;">

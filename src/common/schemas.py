@@ -35,6 +35,10 @@ class HeartbeatRequest(BaseModel):
     disk_used_bytes: int = Field(0, ge=0)
     disk_free_bytes: int = Field(0, ge=0)
     chunk_count: int = Field(0, ge=0)
+    net_bytes_sent: int = Field(0, ge=0)
+    net_bytes_recv: int = Field(0, ge=0)
+    net_tx_kbps: float = Field(0.0, ge=0.0)
+    net_rx_kbps: float = Field(0.0, ge=0.0)
     timestamp_ms: int | None = None
 
 
@@ -161,6 +165,10 @@ class NodeInfo(BaseModel):
     disk_used_bytes: int
     disk_free_bytes: int
     chunk_count: int
+    net_bytes_sent: int = 0
+    net_bytes_recv: int = 0
+    net_tx_kbps: float = 0.0
+    net_rx_kbps: float = 0.0
 
 
 class ClusterStatusResponse(BaseModel):

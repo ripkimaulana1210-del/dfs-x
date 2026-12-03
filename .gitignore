@@ -1,13 +1,42 @@
+# Python bytecode & test caches
 __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments & local env secrets
 .venv/
 venv/
 .env
+.env.*
+
+# Runtime cluster storage, SQLite WAL files, logs, & temp files
 data/
 *.db
 *.db-wal
 *.db-shm
+*.log
+*.tmp
+logs/
+benchmarks/results/docker_live.json
+
+# Submission bundles, reports, slides, posters, template archives, & screenshots
+docs/
+Kelas E*/
+*.pdf
+*.docx
+*.doc
+*.pptx
+*.ppt
+*.zip
+*.rar
+*.7z
+~$*
+
+# OS & IDE files
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
