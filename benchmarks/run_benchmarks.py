@@ -18,6 +18,7 @@ import json
 import os
 import shutil
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -26,9 +27,24 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import numpy as np
-
 RESULTS_DIR = Path("benchmarks/results")
+BYTES_PER_MB = 1_000_000
+
+
+def _mean(values: list[float]) -> float:
+    return statistics.fmean(values) if values else 0.0
+
+
+def _percentile(values: list[float], percentile: float) -> float:
+    """Return a linearly interpolated percentile without third-party packages."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * percentile / 100
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    fraction = position - lower
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * fraction
 
 
 def _free_port() -> int:
@@ -158,7 +174,7 @@ async def _run_upload_download_batch(
     dataset: list[tuple[str, bytes, str]],
     concurrency: int,
 ) -> dict[str, Any]:
-    total_mb = sum(len(p) for _, p, _ in dataset) / (1024 * 1024)
+    total_mb = sum(len(p) for _, p, _ in dataset) / BYTES_PER_MB
     limits = httpx.Limits(max_connections=max(32, concurrency * 4), max_keepalive_connections=32)
 
     async with httpx.AsyncClient(
@@ -211,15 +227,15 @@ async def _run_upload_download_batch(
             "total_time_sec": round(up_elapsed, 4),
             "throughput_mb_s": round(total_mb / up_elapsed, 3),
             "throughput_files_s": round(len(dataset) / up_elapsed, 3),
-            "mean_latency_ms": round(float(np.mean(upload_latencies)), 2),
-            "p95_latency_ms": round(float(np.percentile(upload_latencies, 95)), 2),
+            "mean_latency_ms": round(_mean(upload_latencies), 2),
+            "p95_latency_ms": round(_percentile(upload_latencies, 95), 2),
         },
         "download": {
             "total_time_sec": round(dl_elapsed, 4),
             "throughput_mb_s": round(total_mb / dl_elapsed, 3),
             "throughput_files_s": round(len(dataset) / dl_elapsed, 3),
-            "mean_latency_ms": round(float(np.mean(download_latencies)), 2),
-            "p95_latency_ms": round(float(np.percentile(download_latencies, 95)), 2),
+            "mean_latency_ms": round(_mean(download_latencies), 2),
+            "p95_latency_ms": round(_percentile(download_latencies, 95), 2),
         },
     }
 
@@ -232,11 +248,11 @@ async def _measure_heartbeat_ping_latency(base_url: str) -> float:
             r = await client.get("/api/cluster/status")
             r.raise_for_status()
             latencies.append((time.perf_counter() - t0) * 1000.0)
-    return round(float(np.mean(latencies)), 2)
+    return round(_mean(latencies), 2)
 
 
 async def _run_fault_tolerance_experiment(cluster: LocalBenchmarkCluster) -> dict[str, Any]:
-    dataset = _generate_dataset(20, 512 * 1024)  # 20 files = 10 MB (40 chunks * RF=2 = 80 replicas)
+    dataset = _generate_dataset(20, 500_000)  # 20 files = 10 decimal MB
     uploaded: list[tuple[str, str]] = []
     async with httpx.AsyncClient(base_url=cluster.base_url, timeout=30.0, trust_env=False) as client:
         for name, payload, sha in dataset:
@@ -248,7 +264,7 @@ async def _run_fault_tolerance_experiment(cluster: LocalBenchmarkCluster) -> dic
         max_event_id = max((e["id"] for e in pre_events), default=0)
 
         # Inject node failure on datanode-2
-        t_kill = time.perf_counter()
+        t_kill_ms = int(time.time() * 1000)
         cluster.kill_node("datanode-2")
 
         # Verify continuous downloads remain 100% intact during and after failover
@@ -259,19 +275,23 @@ async def _run_fault_tolerance_experiment(cluster: LocalBenchmarkCluster) -> dic
             if hashlib.sha256(dl.content).hexdigest() == expected_sha:
                 verified_downloads += 1
 
-        t_detect: float | None = None
-        t_recovered: float | None = None
+        detection_time_sec: float | None = None
+        recovery_time_sec: float | None = None
         deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
             st = (await client.get("/api/cluster/status")).json()
-            if t_detect is None and st["offline_nodes"] >= 1:
-                t_detect = time.perf_counter() - t_kill
-            if st["offline_nodes"] >= 1 and st["under_replicated_chunks"] == 0:
-                t_recovered = time.perf_counter() - t_kill
+            current_events = (await client.get("/api/cluster/events?limit=1000")).json()["events"]
+            new_events = [e for e in current_events if e["id"] > max_event_id]
+            offline_event = next((e for e in new_events if e["event_type"] == "NODE_OFFLINE"), None)
+            completed_event = next((e for e in new_events if e["event_type"] == "RECOVERY_COMPLETED"), None)
+            if detection_time_sec is None and offline_event is not None:
+                detection_time_sec = max(0.0, (offline_event["timestamp_ms"] - t_kill_ms) / 1000)
+            if completed_event is not None and st["offline_nodes"] >= 1 and st["under_replicated_chunks"] == 0:
+                recovery_time_sec = max(0.0, (completed_event["timestamp_ms"] - t_kill_ms) / 1000)
                 break
             await asyncio.sleep(0.1)
 
-        events = (await client.get("/api/cluster/events?limit=200")).json()["events"]
+        events = (await client.get("/api/cluster/events?limit=1000")).json()["events"]
         new_events = [e for e in events if e["id"] > max_event_id]
         replicated_events = [e for e in new_events if e["event_type"] == "CHUNK_REPLICATED"]
         rec_completed = next((e for e in new_events if e["event_type"] == "RECOVERY_COMPLETED"), None)
@@ -286,10 +306,10 @@ async def _run_fault_tolerance_experiment(cluster: LocalBenchmarkCluster) -> dic
 
     return {
         "files_tested": len(dataset),
-        "total_mb": 10.0,
+        "total_mb": round(sum(len(payload) for _, payload, _ in dataset) / BYTES_PER_MB, 3),
         "killed_node": "datanode-2",
-        "detection_time_sec": round(t_detect or 0.0, 3),
-        "total_failover_recovery_sec": round(t_recovered or 0.0, 3),
+        "detection_time_sec": round(detection_time_sec, 3) if detection_time_sec is not None else None,
+        "total_failover_recovery_sec": round(recovery_time_sec, 3) if recovery_time_sec is not None else None,
         "re_replication_exec_ms": rec_completed["duration_ms"] if rec_completed else None,
         "chunks_re_replicated": len(replicated_events),
         "integrity_during_failover_pct": round((verified_downloads / len(uploaded)) * 100.0, 2),
@@ -337,7 +357,7 @@ def main() -> None:
         status_json = status.json()
         online_nodes = max(1, int(status_json.get("online_nodes", 1)))
 
-        dataset = _generate_dataset(args.files, args.size_kb * 1024)
+        dataset = _generate_dataset(args.files, args.size_kb * 1000)
         rpc_latency_ms = asyncio.run(_measure_heartbeat_ping_latency(target))
         seq_res = asyncio.run(_run_upload_download_batch(target, dataset, concurrency=1))
         par_res = asyncio.run(_run_upload_download_batch(target, dataset, concurrency=args.concurrency))
@@ -346,7 +366,10 @@ def main() -> None:
         dl_speedup = seq_res["download"]["total_time_sec"] / par_res["download"]["total_time_sec"]
 
         live_report = {
+            "source_mode": "live_external_cluster",
+            "size_unit": "decimal_MB",
             "timestamp": results["timestamp"],
+            "dataset_size_bytes": sum(len(payload) for _, payload, _ in dataset),
             "target_url": target,
             "cluster_status": status_json,
             "master_api_latency_ms": rpc_latency_ms,
@@ -369,7 +392,7 @@ def main() -> None:
     cluster3 = LocalBenchmarkCluster(num_nodes=3, chunk_size=256 * 1024, replication_factor=2)
     try:
         cluster3.start()
-        dataset_50mb = _generate_dataset(100, 512 * 1024)  # 100 * 512 KB = 50.00 MB exact
+        dataset_50mb = _generate_dataset(100, 500_000)  # 100 * 500,000 bytes = 50 decimal MB
         rpc_latency_ms = asyncio.run(_measure_heartbeat_ping_latency(cluster3.base_url))
 
         print("  -> Running Sequential baseline (100 files, 50 MB, concurrency=1)...")
@@ -385,6 +408,9 @@ def main() -> None:
 
         results["exp1_100_files_50mb"] = {
             "nodes": 3,
+            "dataset_size_bytes": sum(len(payload) for _, payload, _ in dataset_50mb),
+            "size_unit": "decimal_MB",
+            "source_mode": "local_multiprocess_tcp_not_docker",
             "replication_factor": 2,
             "chunk_size_kb": 256,
             "master_api_latency_ms": rpc_latency_ms,
@@ -406,7 +432,7 @@ def main() -> None:
     # Experiment 3: Scalability (P = 2, 4, 8, 16 DataNodes)
     # ------------------------------------------------------------------
     print("[3/3] Running Scalability test across", args.nodes_scale, "DataNodes...")
-    scale_dataset = _generate_dataset(48, 512 * 1024)  # 48 files = 24 MB fixed workload
+    scale_dataset = _generate_dataset(48, 500_000)  # 48 files = 24 decimal MB fixed workload
 
     # Sequential single-worker baseline for strong-scaling speedup reference
     cluster_base = LocalBenchmarkCluster(num_nodes=2, chunk_size=256 * 1024, replication_factor=2)
@@ -453,9 +479,11 @@ def main() -> None:
         finally:
             c_scale.stop()
 
+    results["source_mode"] = "local_multiprocess_tcp_not_docker"
+    results["size_unit"] = "decimal_MB"
     results["exp3_scalability"] = {
         "workload_files": len(scale_dataset),
-        "workload_mb": round(sum(len(p) for _, p, _ in scale_dataset) / (1024 * 1024), 2),
+        "workload_mb": round(sum(len(p) for _, p, _ in scale_dataset) / BYTES_PER_MB, 2),
         "seq_baseline_upload_sec": t_seq_up_scale,
         "seq_baseline_download_sec": t_seq_dl_scale,
         "runs": scale_rows,
@@ -471,34 +499,64 @@ def main() -> None:
         [
             {
                 "mode": "Sequential (1 worker)",
+                "timestamp": results["timestamp"],
+                "source_mode": results["source_mode"],
+                "size_unit": results["size_unit"],
+                "dataset_bytes": exp1["dataset_size_bytes"],
+                "nodes": exp1["nodes"],
+                "workers": exp1["sequential"]["concurrency"],
                 "upload_time_s": exp1["sequential"]["upload"]["total_time_sec"],
                 "upload_mb_s": exp1["sequential"]["upload"]["throughput_mb_s"],
                 "upload_files_s": exp1["sequential"]["upload"]["throughput_files_s"],
                 "upload_lat_ms": exp1["sequential"]["upload"]["mean_latency_ms"],
+                "upload_p95_ms": exp1["sequential"]["upload"]["p95_latency_ms"],
                 "download_time_s": exp1["sequential"]["download"]["total_time_sec"],
                 "download_mb_s": exp1["sequential"]["download"]["throughput_mb_s"],
                 "download_files_s": exp1["sequential"]["download"]["throughput_files_s"],
                 "download_lat_ms": exp1["sequential"]["download"]["mean_latency_ms"],
+                "download_p95_ms": exp1["sequential"]["download"]["p95_latency_ms"],
                 "upload_speedup": 1.0,
                 "download_speedup": 1.0,
+                "upload_efficiency": round(1.0 / exp1["nodes"], 3),
+                "download_efficiency": round(1.0 / exp1["nodes"], 3),
             },
             {
                 "mode": "Parallel (3 DataNodes)",
+                "timestamp": results["timestamp"],
+                "source_mode": results["source_mode"],
+                "size_unit": results["size_unit"],
+                "dataset_bytes": exp1["dataset_size_bytes"],
+                "nodes": exp1["nodes"],
+                "workers": exp1["parallel"]["concurrency"],
                 "upload_time_s": exp1["parallel"]["upload"]["total_time_sec"],
                 "upload_mb_s": exp1["parallel"]["upload"]["throughput_mb_s"],
                 "upload_files_s": exp1["parallel"]["upload"]["throughput_files_s"],
                 "upload_lat_ms": exp1["parallel"]["upload"]["mean_latency_ms"],
+                "upload_p95_ms": exp1["parallel"]["upload"]["p95_latency_ms"],
                 "download_time_s": exp1["parallel"]["download"]["total_time_sec"],
                 "download_mb_s": exp1["parallel"]["download"]["throughput_mb_s"],
                 "download_files_s": exp1["parallel"]["download"]["throughput_files_s"],
                 "download_lat_ms": exp1["parallel"]["download"]["mean_latency_ms"],
+                "download_p95_ms": exp1["parallel"]["download"]["p95_latency_ms"],
                 "upload_speedup": exp1["upload_speedup"],
                 "download_speedup": exp1["download_speedup"],
+                "upload_efficiency": exp1["upload_efficiency"],
+                "download_efficiency": exp1["download_efficiency"],
             },
         ],
     )
-    _write_csv(RESULTS_DIR / "exp2_fault_tolerance.csv", [results["exp2_fault_tolerance"]])
-    _write_csv(RESULTS_DIR / "exp3_scalability.csv", scale_rows)
+    fault_csv_row = {
+        "timestamp": results["timestamp"],
+        "source_mode": results["source_mode"],
+        "size_unit": results["size_unit"],
+        **results["exp2_fault_tolerance"],
+    }
+    scale_csv_rows = [
+        {"timestamp": results["timestamp"], "source_mode": results["source_mode"], "size_unit": results["size_unit"], **row}
+        for row in scale_rows
+    ]
+    _write_csv(RESULTS_DIR / "exp2_fault_tolerance.csv", [fault_csv_row])
+    _write_csv(RESULTS_DIR / "exp3_scalability.csv", scale_csv_rows)
 
     print("Benchmark finished cleanly! Saved to:", latest_json)
 

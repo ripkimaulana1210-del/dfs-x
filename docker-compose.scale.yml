@@ -17,6 +17,8 @@ services:
       DFSX_HEARTBEAT_INTERVAL: "${DFSX_HEARTBEAT_INTERVAL:-2.0}"
       DFSX_HEARTBEAT_TIMEOUT: "${DFSX_HEARTBEAT_TIMEOUT:-6.0}"
       DFSX_RECOVERY_INTERVAL: "${DFSX_RECOVERY_INTERVAL:-2.0}"
+    volumes:
+      - master_scale_data:/data/master
     networks:
       - dfsx-scale-net
     healthcheck:
@@ -43,7 +45,18 @@ services:
         condition: service_healthy
     networks:
       - dfsx-scale-net
+    volumes:
+      - /data/node
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
 
 networks:
   dfsx-scale-net:
     driver: bridge
+
+volumes:
+  master_scale_data:
