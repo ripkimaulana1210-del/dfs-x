@@ -23,6 +23,7 @@ logs/
 benchmarks/results/docker_live.json
 
 # Submission bundles, reports, slides, posters, template archives, & screenshots
+docs/
 Kelas E*/
 *.pdf
 *.docx
@@ -33,8 +34,6 @@ Kelas E*/
 *.rar
 *.7z
 ~$*
-docs/screenshots/
-docs/SINTESIS_JURNAL_5_TAHUN_TERAKHIR.md
 
 # OS & IDE files
 .DS_Store

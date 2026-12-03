@@ -27,7 +27,6 @@ Master memecah berkas menjadi chunk 256 KiB, menyimpan checksum SHA-256 pada met
 - `benchmarks/`: runner eksperimen dan generator grafik. Data lama tetap tersedia; setiap hasil baru mencatat mode dan satuan ukuran.
 - `scripts/`: launcher cluster multi-proses lokal.
 - `tests/`: unit, integrasi, Data Node, dan UI.
-- `docs/`: kontrak API, audit, laporan, presentasi, dan skenario demo.
 - `docker-compose.yml`: stack utama 1 Master + 3 Data Node.
 - `docker-compose.scale.yml`: stack untuk konfigurasi 2, 4, 8, dan 16 Data Node.
 
@@ -65,7 +64,7 @@ python scripts/run_local_cluster.py --nodes 3 --clean
 
 ## API Utama
 
-Kontrak lengkap berada di [docs/API_CONTRACT.md](docs/API_CONTRACT.md).
+Dokumentasi OpenAPI interaktif tersedia di `http://localhost:8000/docs` saat Master berjalan, dan model request/response JSON lengkap didefinisikan pada `src/common/schemas.py`.
 
 | Method | Endpoint | Fungsi |
 | --- | --- | --- |
@@ -103,13 +102,7 @@ docker compose -f docker-compose.scale.yml down
 
 Ulangi dengan `--scale datanode=2`, `8`, dan `16`. Perintah benchmark `--target-url` mengukur beban 100 berkas; hasilnya disimpan sebagai `docker_live.json`. Jalankan tiap konfigurasi pada host dan beban yang sama, dan arsipkan hasil setiap run sebelum menimpa file keluaran.
 
-## Dokumentasi dan Hasil
+## Hasil Benchmark & Catatan Verifikasi
 
-- [Matriks audit implementasi](docs/AUDIT.md) membedakan implementasi yang diverifikasi dari keterbatasan lingkungan.
-- [Laporan akademik](docs/Laporan_UAS_KPT_DFS-X.docx) dan [PDF](docs/Laporan_UAS_KPT_DFS-X.pdf).
-- [Presentasi](docs/Presentasi_UAS_DFS-X.pptx) dan [skenario demo 10 menit](docs/SKENARIO_DEMO.md).
 - CSV, JSON, dan gambar benchmark berada di `benchmarks/results/`.
-- `python scripts/build_presentation.py` membangun PPT dari benchmark dan gambar terkini.
-- `python scripts/update_report.py` menyegarkan DOCX dan grafik laporan berdasarkan `latest.json`; jalankan `scripts/export_report_pdf.ps1` di Windows dengan Microsoft Word untuk membangun PDF dari DOCX yang sama.
-
-Angka hasil eksperimen harus merujuk pada file keluaran beserta `source_mode`, waktu pengambilan, satuan, dan konfigurasi node. Pengujian Docker, Kubernetes, atau failure recovery hanya dinyatakan berhasil setelah benar-benar dijalankan pada lingkungan tersebut.
+- Angka hasil eksperimen merujuk pada file keluaran beserta `source_mode`, waktu pengambilan, satuan, dan konfigurasi node. Pengujian Docker, Kubernetes, atau failure recovery container hanya dinyatakan terverifikasi penuh setelah dijalankan langsung di daemon Docker/cluster terkait.

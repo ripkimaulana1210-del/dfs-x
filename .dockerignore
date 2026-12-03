@@ -9,7 +9,5 @@ data
 *.db
 *.db-wal
 *.db-shm
-docs/*.docx
-docs/*.zip
 tests
 README.md
