@@ -6,8 +6,62 @@ const state = {
   events: [],
   selectedFileId: null,
   activeView: "storage",
-  pollTimer: null
+  pollTimer: null,
+  clusterHealth: null,
+  masterUnavailable: false,
+  filesUnavailable: false,
+  recoveryPending: false,
+  pendingDeleteIds: new Set()
 };
+
+const notifications = window.DFSXNotifications;
+
+const viewDetails = {
+  storage: { title: "Cloud Storage", breadcrumb: "Cloud Storage" },
+  cluster: { title: "Cluster & Fault Recovery", breadcrumb: "Cluster & Recovery" },
+  benchmarks: { title: "Benchmark Analytics", breadcrumb: "Benchmark Analytics" }
+};
+
+function setTheme(theme) {
+  const activeTheme = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = activeTheme;
+
+  const toggle = document.getElementById("btn-theme-toggle");
+  if (toggle) {
+    const nextTheme = activeTheme === "dark" ? "light" : "dark";
+    const action = nextTheme === "dark" ? "Aktifkan mode gelap" : "Aktifkan mode terang";
+    toggle.setAttribute("aria-label", action);
+    toggle.title = action;
+  }
+
+  try {
+    localStorage.setItem("dfsx.theme", activeTheme);
+  } catch (_) {
+    // Theme still applies for this session when storage is unavailable.
+  }
+}
+
+function setSidebarCollapsed(isCollapsed) {
+  const shell = document.getElementById("app-shell");
+  const toggle = document.getElementById("btn-collapse-sidebar");
+  shell.classList.toggle("sidebar-collapsed", isCollapsed);
+  toggle.setAttribute("aria-expanded", String(!isCollapsed));
+  toggle.setAttribute("aria-label", isCollapsed ? "Perluas sidebar" : "Ciutkan sidebar");
+  toggle.title = isCollapsed ? "Perluas sidebar" : "Ciutkan sidebar";
+
+  try {
+    localStorage.setItem("dfsx.sidebarCollapsed", String(isCollapsed));
+  } catch (_) {
+    // Sidebar state still applies for this session when storage is unavailable.
+  }
+}
+
+function closeMobileSidebar() {
+  const shell = document.getElementById("app-shell");
+  shell.classList.remove("sidebar-open");
+  document.getElementById("btn-mobile-nav").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-mobile-nav").setAttribute("aria-label", "Buka navigasi");
+}
 
 // ---------------------------------------------------------------------------
 // Formatting & Utilities
@@ -35,15 +89,6 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function showToast(message, isError = false) {
-  const container = document.getElementById("toast-container");
-  const el = document.createElement("div");
-  el.className = "toast" + (isError ? " error" : "");
-  el.textContent = message;
-  container.appendChild(el);
-  setTimeout(() => el.remove(), 3500);
-}
-
 function statusBadge(status) {
   const s = String(status || "").toUpperCase();
   const cls =
@@ -68,19 +113,33 @@ function enterWorkspace() {
 
 function backToLanding() {
   closeInspector();
+  closeMobileSidebar();
   document.getElementById("app-shell").classList.add("hidden");
   document.getElementById("landing-screen").classList.remove("hidden");
   history.replaceState(null, "", window.location.pathname);
 }
 
 function switchView(viewName) {
+  if (!viewDetails[viewName]) {
+    return;
+  }
+
   state.activeView = viewName;
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
+    if (btn.dataset.view === viewName) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
   });
   ["storage", "cluster", "benchmarks"].forEach((name) => {
     document.getElementById(`view-${name}`).classList.toggle("hidden", name !== viewName);
   });
+  document.getElementById("page-title").textContent = viewDetails[viewName].title;
+  document.getElementById("page-breadcrumb").textContent = viewDetails[viewName].breadcrumb;
+  document.getElementById("btn-quick-upload").classList.toggle("hidden", viewName !== "storage");
+  closeMobileSidebar();
   if (viewName === "benchmarks") {
     loadBenchmarks();
   }
@@ -111,6 +170,10 @@ async function refreshCluster() {
       fetchJson("/api/cluster/status"),
       fetchJson("/api/cluster/events?limit=60")
     ]);
+    if (state.masterUnavailable) {
+      state.masterUnavailable = false;
+      notifications.toast.success("Koneksi ke Master Coordinator pulih.");
+    }
     state.cluster = cluster;
     state.events = eventsResp.events || [];
     renderClusterStatus();
@@ -118,6 +181,10 @@ async function refreshCluster() {
   } catch (err) {
     const landingTxt = document.getElementById("landing-cluster-status");
     if (landingTxt) landingTxt.textContent = "Master Coordinator offline / unreachable";
+    if (!state.masterUnavailable) {
+      notifications.toast.error("Master Coordinator tidak dapat dihubungi.", { duration: 12000 });
+      state.masterUnavailable = true;
+    }
   }
 }
 
@@ -125,9 +192,13 @@ async function refreshFiles() {
   try {
     const data = await fetchJson("/api/files");
     state.files = data.files || [];
+    state.filesUnavailable = false;
     renderFilesTable();
   } catch (err) {
-    showToast(`Gagal memuat daftar file: ${err.message}`, true);
+    if (!state.filesUnavailable) {
+      notifications.toast.error(`Gagal memuat daftar file: ${err.message}`, { duration: 10000 });
+      state.filesUnavailable = true;
+    }
   }
 }
 
@@ -145,6 +216,22 @@ async function refreshAll() {
 function renderClusterStatus() {
   const c = state.cluster;
   if (!c) return;
+
+  const currentHealth = c.online_nodes === 0
+    ? "offline"
+    : c.offline_nodes > 0 || c.under_replicated_chunks > 0
+      ? "degraded"
+      : "healthy";
+  if (state.clusterHealth !== currentHealth && currentHealth !== "healthy") {
+    if (currentHealth === "offline") {
+      notifications.toast.error("Semua Data Node sedang offline.", { duration: 10000 });
+    } else {
+      notifications.toast.warning("Ada Data Node offline atau replika yang belum lengkap.");
+    }
+  } else if (state.clusterHealth && state.clusterHealth !== currentHealth) {
+    notifications.toast.success("Cluster kembali sehat dan seluruh replika tersedia.");
+  }
+  state.clusterHealth = currentHealth;
 
   const landingEl = document.getElementById("landing-cluster-status");
   if (landingEl) {
@@ -310,6 +397,10 @@ async function uploadFiles(fileList) {
   const fill = document.getElementById("upload-progress-fill");
   const text = document.getElementById("upload-progress-text");
   wrap.classList.remove("hidden");
+  notifications.toast.info(
+    files.length === 1 ? `Mengunggah ${files[0].name}.` : `Memulai upload ${files.length} file.`,
+    { title: "Upload dimulai", duration: 4200 }
+  );
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -320,9 +411,9 @@ async function uploadFiles(fileList) {
     formData.append("file", f);
     try {
       const res = await fetchJson("/api/files/upload", { method: "POST", body: formData });
-      showToast(`Berhasil mengunggah ${f.name} (${res.elapsed_ms.toFixed(1)} ms)`);
+      notifications.toast.success(`Berhasil mengunggah ${f.name} (${res.elapsed_ms.toFixed(1)} ms)`);
     } catch (err) {
-      showToast(`Gagal mengunggah ${f.name}: ${err.message}`, true);
+      notifications.toast.error(`Gagal mengunggah ${f.name}: ${err.message}`, { duration: 10000 });
     }
     fill.style.width = `${Math.round(((i + 1) / files.length) * 100)}%`;
   }
@@ -333,18 +424,41 @@ async function uploadFiles(fileList) {
 }
 
 function downloadFile(fileId) {
+  notifications.toast.info("Unduhan file sedang diproses.");
   window.location.href = `/api/files/${encodeURIComponent(fileId)}/download`;
 }
 
 async function deleteFile(fileId, filename) {
-  if (!confirm(`Hapus permanen berkas "${filename}" beserta seluruh replika chunk-nya?`)) return;
+  if (state.pendingDeleteIds.has(fileId)) return;
+  state.pendingDeleteIds.add(fileId);
+  const confirmed = await notifications.confirm({
+    title: "Hapus File?",
+    message: `Apakah Anda yakin ingin menghapus file "${filename}" beserta seluruh replika chunk-nya? Tindakan ini tidak dapat dibatalkan.`,
+    confirmText: "Ya, Hapus",
+    cancelText: "Batal",
+    variant: "danger"
+  });
+  if (!confirmed) {
+    state.pendingDeleteIds.delete(fileId);
+    return;
+  }
+
+  const loadingDialog = notifications.loading({
+    title: "Menghapus file",
+    message: `Menghapus "${filename}" beserta replika chunk-nya. Mohon tunggu.`
+  });
   try {
     await fetchJson(`/api/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
-    showToast(`Berkas "${filename}" dihapus.`);
+    loadingDialog.close();
+    notifications.toast.success(`Berkas "${filename}" berhasil dihapus.`);
     if (state.selectedFileId === fileId) closeInspector();
     await refreshAll();
   } catch (err) {
-    showToast(`Gagal menghapus: ${err.message}`, true);
+    loadingDialog.close();
+    notifications.toast.error(`Gagal menghapus: ${err.message}`, { duration: 10000 });
+  } finally {
+    loadingDialog.close();
+    state.pendingDeleteIds.delete(fileId);
   }
 }
 
@@ -396,46 +510,80 @@ async function refreshInspector(fileId, showError) {
       )
       .join("");
   } catch (err) {
-    if (showError) showToast(`Gagal memuat detail chunk: ${err.message}`, true);
+    if (showError) notifications.toast.error(`Gagal memuat detail chunk: ${err.message}`, { duration: 10000 });
   }
 }
 
 async function triggerRecovery() {
   const btn = document.getElementById("btn-trigger-recovery");
+  if (btn.disabled || state.recoveryPending) return;
+  state.recoveryPending = true;
+  const confirmed = await notifications.confirm({
+    title: "Jalankan Recovery?",
+    message: "Sistem akan memeriksa kesehatan cluster dan mencoba membuat ulang replika yang hilang.",
+    confirmText: "Jalankan Recovery",
+    cancelText: "Batal",
+    variant: "warning"
+  });
+  if (!confirmed) {
+    state.recoveryPending = false;
+    return;
+  }
+
   btn.disabled = true;
+  const loadingDialog = notifications.loading({
+    title: "Recovery sedang berjalan",
+    message: "Cluster sedang diperiksa dan replika yang diperlukan sedang dipulihkan."
+  });
   try {
     const res = await fetchJson("/api/cluster/recover", { method: "POST" });
-    showToast(
-      `Recovery selesai (${res.elapsed_ms.toFixed(1)} ms): offline=${res.marked_offline_nodes.length}, replicated=${res.replicated_success}`
-    );
+    loadingDialog.close();
+    const toast = res.replicated_failed > 0 ? notifications.toast.warning : notifications.toast.success;
+    toast(`Recovery selesai (${res.elapsed_ms.toFixed(1)} ms): offline=${res.marked_offline_nodes.length}, replicated=${res.replicated_success}, gagal=${res.replicated_failed}`);
     await refreshAll();
   } catch (err) {
-    showToast(`Recovery error: ${err.message}`, true);
+    notifications.toast.error(`Recovery gagal: ${err.message}`, { duration: 10000 });
   } finally {
     btn.disabled = false;
+    loadingDialog.close();
+    state.recoveryPending = false;
   }
 }
 
 async function verifyClusterConsistency() {
   const btn = document.getElementById("btn-verify-cluster");
   btn.disabled = true;
+  const loadingDialog = notifications.loading({
+    title: "Audit SHA-256 sedang berjalan",
+    message: "Checksum chunk dan kesehatan replika sedang diperiksa."
+  });
   try {
     const res = await fetchJson("/api/cluster/verify", { method: "POST" });
     const hasAnomaly = res.corrupted_found > 0 || res.missing_found > 0;
-    showToast(
-      `Audit SHA-256 (${res.elapsed_ms.toFixed(1)} ms): verified=${res.chunks_verified}/${res.nodes_checked} node, corrupt=${res.corrupted_found}, missing=${res.missing_found}, healed=${res.recovered_replicas}`,
-      hasAnomaly && res.recovered_replicas < res.corrupted_found + res.missing_found
-    );
+    loadingDialog.close();
+    const hasUnresolvedAnomaly = hasAnomaly && res.recovered_replicas < res.corrupted_found + res.missing_found;
+    const toast = hasUnresolvedAnomaly
+      ? notifications.toast.error
+      : hasAnomaly
+        ? notifications.toast.warning
+        : notifications.toast.success;
+    toast(`Audit SHA-256 (${res.elapsed_ms.toFixed(1)} ms): verified=${res.chunks_verified}/${res.nodes_checked} node, corrupt=${res.corrupted_found}, missing=${res.missing_found}, healed=${res.recovered_replicas}`);
     await refreshAll();
   } catch (err) {
-    showToast(`Audit konsistensi error: ${err.message}`, true);
+    notifications.toast.error(`Audit konsistensi gagal: ${err.message}`, { duration: 10000 });
   } finally {
     btn.disabled = false;
+    loadingDialog.close();
   }
 }
 
-async function loadBenchmarks() {
+async function loadBenchmarks(showProgress = false) {
   const target = document.getElementById("benchmark-content");
+  const reloadButton = document.getElementById("btn-reload-benchmarks");
+  if (showProgress) {
+    reloadButton.disabled = true;
+    notifications.toast.info("Memuat hasil benchmark terbaru.");
+  }
   try {
     const resp = await fetch("/api/benchmarks/latest");
     if (!resp.ok) {
@@ -445,6 +593,9 @@ async function loadBenchmarks() {
           <p class="muted" style="font-size:13px;">Jalankan <code>python benchmarks/run_benchmarks.py</code> untuk menghasilkan laporan performa 100 berkas (50 MB), Speedup, Fault Tolerance, dan Scalability (2, 4, 8, 16 node).</p>
         </div>
       `;
+      if (showProgress) {
+        notifications.toast.info("Belum ada hasil benchmark yang tersimpan.");
+      }
       return;
     }
     const data = await resp.json();
@@ -516,8 +667,16 @@ async function loadBenchmarks() {
         </div>
       </div>
     `;
+    if (showProgress) {
+      notifications.toast.success("Hasil benchmark terbaru berhasil dimuat.");
+    }
   } catch (_) {
     target.innerHTML = `<div class="benchmark-empty">Gagal memuat data benchmark.</div>`;
+    notifications.toast.error("Terjadi kesalahan saat memuat hasil benchmark.", { duration: 10000 });
+  } finally {
+    if (showProgress) {
+      reloadButton.disabled = false;
+    }
   }
 }
 
@@ -526,8 +685,36 @@ async function loadBenchmarks() {
 // ---------------------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", () => {
+  const savedTheme = document.documentElement.dataset.theme || "light";
+  setTheme(savedTheme);
+  let savedSidebarState = false;
+  try {
+    savedSidebarState = localStorage.getItem("dfsx.sidebarCollapsed") === "true";
+  } catch (_) {
+    // Use the expanded sidebar for this session when storage is unavailable.
+  }
+  setSidebarCollapsed(savedSidebarState);
+
   document.getElementById("btn-get-started").addEventListener("click", enterWorkspace);
   document.getElementById("btn-back-landing").addEventListener("click", backToLanding);
+  document.getElementById("btn-theme-toggle").addEventListener("click", () => {
+    setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  });
+  document.getElementById("btn-collapse-sidebar").addEventListener("click", () => {
+    setSidebarCollapsed(!document.getElementById("app-shell").classList.contains("sidebar-collapsed"));
+  });
+  document.getElementById("btn-mobile-nav").addEventListener("click", () => {
+    const shell = document.getElementById("app-shell");
+    const isOpen = shell.classList.toggle("sidebar-open");
+    document.getElementById("btn-mobile-nav").setAttribute("aria-expanded", String(isOpen));
+    document.getElementById("btn-mobile-nav").setAttribute("aria-label", isOpen ? "Tutup navigasi" : "Buka navigasi");
+  });
+  document.getElementById("sidebar-backdrop").addEventListener("click", closeMobileSidebar);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeMobileSidebar();
+    }
+  });
 
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
@@ -577,7 +764,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("inspector-backdrop").addEventListener("click", closeInspector);
   document.getElementById("btn-verify-cluster").addEventListener("click", verifyClusterConsistency);
   document.getElementById("btn-trigger-recovery").addEventListener("click", triggerRecovery);
-  document.getElementById("btn-reload-benchmarks").addEventListener("click", loadBenchmarks);
+  document.getElementById("btn-reload-benchmarks").addEventListener("click", () => loadBenchmarks(true));
 
   // Initial load: keep Landing screen visible unless #app hash is explicitly present
   if (window.location.hash === "#app") {

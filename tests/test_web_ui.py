@@ -30,12 +30,21 @@ async def _test_web_ui_landing_and_static_assets() -> None:
             assert "Get Started" in index_resp.text
             assert "/static/assets/hero-bg.jpg" in index_resp.text
             assert "/static/scrollbars.js" in index_resp.text
+            assert "/static/notifications.js" in index_resp.text
+            assert 'id="dialog-root"' in index_resp.text
+            assert "id=\"app-sidebar\"" in index_resp.text
+            assert "id=\"btn-theme-toggle\"" in index_resp.text
+            assert "dfsx.theme" in index_resp.text
 
             css_resp = await mc.get("/static/styles.css")
             assert css_resp.status_code == 200
             assert ".landing-screen" in css_resp.text
             assert "scrollbar-width: none" in css_resp.text
             assert ".overlay-scrollbar-layer" in css_resp.text
+            assert ':root[data-theme="dark"]' in css_resp.text
+            assert ".sidebar-collapsed" in css_resp.text
+            assert ".dialog-panel" in css_resp.text
+            assert ".toast-progress" in css_resp.text
 
             scrollbar_js_resp = await mc.get("/static/scrollbars.js")
             assert scrollbar_js_resp.status_code == 200
@@ -44,6 +53,15 @@ async def _test_web_ui_landing_and_static_assets() -> None:
             js_resp = await mc.get("/static/app.js")
             assert js_resp.status_code == 200
             assert "enterWorkspace" in js_resp.text
+            assert "setTheme" in js_resp.text
+            assert "setSidebarCollapsed" in js_resp.text
+            assert "notifications.confirm" in js_resp.text
+            assert "window.confirm(" not in js_resp.text
+
+            notifications_resp = await mc.get("/static/notifications.js")
+            assert notifications_resp.status_code == 200
+            assert 'aria-modal", "true' in notifications_resp.text
+            assert "window.DFSXNotifications" in notifications_resp.text
 
             bg_resp = await mc.get("/static/assets/hero-bg.jpg")
             assert bg_resp.status_code == 200
