@@ -406,3 +406,93 @@ async def _test_active_consistency_verify_heals_corrupted_and_missing_chunks(tmp
         for srv in servers:
             srv.should_exit = True
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def test_heartbeat_network_telemetry_and_legacy_db_migration(tmp_path: Path) -> None:
+    import sqlite3
+
+    from src.common.schemas import HeartbeatRequest, NodeRegisterRequest
+    from src.datanode.heartbeat import HeartbeatWorker
+    from src.master.recovery import FaultRecoveryManager
+    from src.master.scheduler import PlacementScheduler
+    from src.master.service import MasterService
+
+    db_path = tmp_path / "legacy_master.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE nodes (
+            node_id TEXT PRIMARY KEY,
+            host TEXT NOT NULL,
+            port INTEGER NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('ONLINE', 'OFFLINE')),
+            last_heartbeat REAL NOT NULL,
+            registered_at REAL NOT NULL,
+            cpu_percent REAL NOT NULL DEFAULT 0.0,
+            memory_percent REAL NOT NULL DEFAULT 0.0,
+            disk_total_bytes INTEGER NOT NULL DEFAULT 0,
+            disk_used_bytes INTEGER NOT NULL DEFAULT 0,
+            disk_free_bytes INTEGER NOT NULL DEFAULT 0,
+            chunk_count INTEGER NOT NULL DEFAULT 0
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = MetadataDB(str(db_path))
+    client = DataNodeClient(client=httpx.AsyncClient())
+    cfg = MasterConfig(data_dir=str(tmp_path), enable_background_recovery=False)
+    scheduler = PlacementScheduler()
+    recovery = FaultRecoveryManager(config=cfg, db=db, scheduler=scheduler, node_client=client)
+    service = MasterService(cfg, db, scheduler, client, recovery)
+
+    try:
+        db.upsert_node_registration(
+            NodeRegisterRequest(node_id="net-dn-1", host="127.0.0.1", port=8001)
+        )
+        ok, _ = db.record_heartbeat(
+            HeartbeatRequest(
+                node_id="net-dn-1",
+                cpu_percent=18.5,
+                memory_percent=42.0,
+                chunk_count=3,
+                net_bytes_sent=120_000,
+                net_bytes_recv=340_000,
+                net_tx_kbps=25.5,
+                net_rx_kbps=64.25,
+            )
+        )
+        assert ok is True
+
+        st = service.get_cluster_status()
+        assert len(st.nodes) == 1
+        node = st.nodes[0]
+        assert node.net_bytes_sent == 120_000
+        assert node.net_bytes_recv == 340_000
+        assert node.net_tx_kbps == 25.5
+        assert node.net_rx_kbps == 64.25
+
+        metrics_txt = service.render_prometheus_metrics()
+        assert 'dfsx_node_net_tx_kbps{node_id="net-dn-1"} 25.5' in metrics_txt
+        assert 'dfsx_node_net_rx_kbps{node_id="net-dn-1"} 64.25' in metrics_txt
+
+        worker = HeartbeatWorker(
+            DataNodeConfig(
+                node_id="sample-dn",
+                advertise_host="127.0.0.1",
+                http_host="127.0.0.1",
+                http_port=8099,
+                master_url="http://127.0.0.1:8000",
+                data_dir=str(tmp_path / "sample_dn"),
+                heartbeat_interval_sec=1.0,
+                request_timeout_sec=5.0,
+                enable_heartbeat=False,
+            ),
+            ChunkStorage(str(tmp_path / "sample_dn")),
+            client=httpx.AsyncClient(trust_env=False),
+        )
+        tx_b, rx_b, tx_r, rx_r = worker._sample_network_io()
+        assert tx_b >= 0 and rx_b >= 0 and tx_r >= 0.0 and rx_r >= 0.0
+    finally:
+        db.close()

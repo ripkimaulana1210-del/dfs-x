@@ -376,6 +376,10 @@ class MasterService:
             lines.append(f'dfsx_node_cpu_percent{{node_id="{node.node_id}"}} {node.cpu_percent}')
             lines.append(f'dfsx_node_memory_percent{{node_id="{node.node_id}"}} {node.memory_percent}')
             lines.append(f'dfsx_node_chunks{{node_id="{node.node_id}"}} {node.chunk_count}')
+            lines.append(f'dfsx_node_net_tx_bytes_total{{node_id="{node.node_id}"}} {node.net_bytes_sent}')
+            lines.append(f'dfsx_node_net_rx_bytes_total{{node_id="{node.node_id}"}} {node.net_bytes_recv}')
+            lines.append(f'dfsx_node_net_tx_kbps{{node_id="{node.node_id}"}} {node.net_tx_kbps}')
+            lines.append(f'dfsx_node_net_rx_kbps{{node_id="{node.node_id}"}} {node.net_rx_kbps}')
         return "\n".join(lines) + "\n"
 
     async def wait_background_tasks(self) -> None:

@@ -34,6 +34,10 @@ class NodeRecord:
     disk_used_bytes: int
     disk_free_bytes: int
     chunk_count: int
+    net_bytes_sent: int = 0
+    net_bytes_recv: int = 0
+    net_tx_kbps: float = 0.0
+    net_rx_kbps: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,11 @@ class MetadataDB:
                     disk_total_bytes INTEGER NOT NULL DEFAULT 0,
                     disk_used_bytes INTEGER NOT NULL DEFAULT 0,
                     disk_free_bytes INTEGER NOT NULL DEFAULT 0,
-                    chunk_count INTEGER NOT NULL DEFAULT 0
+                    chunk_count INTEGER NOT NULL DEFAULT 0,
+                    net_bytes_sent INTEGER NOT NULL DEFAULT 0,
+                    net_bytes_recv INTEGER NOT NULL DEFAULT 0,
+                    net_tx_kbps REAL NOT NULL DEFAULT 0.0,
+                    net_rx_kbps REAL NOT NULL DEFAULT 0.0
                 );
 
                 CREATE TABLE IF NOT EXISTS files (
@@ -147,6 +155,20 @@ class MetadataDB:
                 CREATE INDEX IF NOT EXISTS idx_events_ts ON cluster_events(timestamp_ms DESC);
                 """
             )
+            existing_cols = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(nodes)").fetchall()
+            }
+            for col_name, col_def in (
+                ("net_bytes_sent", "INTEGER NOT NULL DEFAULT 0"),
+                ("net_bytes_recv", "INTEGER NOT NULL DEFAULT 0"),
+                ("net_tx_kbps", "REAL NOT NULL DEFAULT 0.0"),
+                ("net_rx_kbps", "REAL NOT NULL DEFAULT 0.0"),
+            ):
+                if col_name not in existing_cols:
+                    self._conn.execute(
+                        f"ALTER TABLE nodes ADD COLUMN {col_name} {col_def}"
+                    )
             self._conn.commit()
 
     def close(self) -> None:
@@ -279,7 +301,11 @@ class MetadataDB:
                     disk_total_bytes = ?,
                     disk_used_bytes = ?,
                     disk_free_bytes = ?,
-                    chunk_count = ?
+                    chunk_count = ?,
+                    net_bytes_sent = ?,
+                    net_bytes_recv = ?,
+                    net_tx_kbps = ?,
+                    net_rx_kbps = ?
                 WHERE node_id = ?
                 """,
                 (
@@ -290,6 +316,10 @@ class MetadataDB:
                     req.disk_used_bytes,
                     req.disk_free_bytes,
                     req.chunk_count,
+                    req.net_bytes_sent,
+                    req.net_bytes_recv,
+                    req.net_tx_kbps,
+                    req.net_rx_kbps,
                     req.node_id,
                 ),
             )
@@ -832,6 +862,10 @@ class MetadataDB:
                     disk_used_bytes=n.disk_used_bytes,
                     disk_free_bytes=n.disk_free_bytes,
                     chunk_count=chunk_counts.get(n.node_id, n.chunk_count),
+                    net_bytes_sent=n.net_bytes_sent,
+                    net_bytes_recv=n.net_bytes_recv,
+                    net_tx_kbps=n.net_tx_kbps,
+                    net_rx_kbps=n.net_rx_kbps,
                 )
                 for n in nodes
             ]
@@ -900,6 +934,10 @@ class MetadataDB:
             disk_used_bytes=int(row["disk_used_bytes"]),
             disk_free_bytes=int(row["disk_free_bytes"]),
             chunk_count=int(row["chunk_count"]),
+            net_bytes_sent=int(row["net_bytes_sent"]),
+            net_bytes_recv=int(row["net_bytes_recv"]),
+            net_tx_kbps=float(row["net_tx_kbps"]),
+            net_rx_kbps=float(row["net_rx_kbps"]),
         )
 
     @staticmethod

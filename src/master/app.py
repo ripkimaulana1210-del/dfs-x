@@ -162,9 +162,11 @@ def create_app(
     async def metrics() -> PlainTextResponse:
         return PlainTextResponse(service.render_prometheus_metrics(), media_type="text/plain")
 
+    bench_dir = Path(__file__).resolve().parent.parent.parent / "benchmarks" / "results"
+
     @app.get("/api/benchmarks/latest")
     async def latest_benchmarks() -> dict[str, object]:
-        bench_file = Path("benchmarks/results/latest.json")
+        bench_file = bench_dir / "latest.json"
         if not bench_file.is_file():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -172,7 +174,6 @@ def create_app(
             )
         return json.loads(bench_file.read_text(encoding="utf-8"))
 
-    bench_dir = Path("benchmarks/results")
     if bench_dir.is_dir():
         app.mount("/benchmarks-img", StaticFiles(directory=str(bench_dir)), name="benchmarks_img")
 

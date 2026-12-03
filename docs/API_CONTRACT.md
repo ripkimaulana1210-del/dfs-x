@@ -22,7 +22,7 @@ Master API: `http://localhost:8000`. Interactive OpenAPI documentation is availa
 
 Each Data Node registers at startup with `POST /internal/register` and sends telemetry to `POST /internal/heartbeat` at the configured heartbeat interval. Registration includes the node ID, advertised host and port, disk totals, and locally present chunk IDs. The Master returns orphan IDs for the node to delete.
 
-Heartbeat JSON includes `node_id`, CPU and memory percentages, disk total/used/free bytes, `chunk_count`, and `timestamp_ms`. A `404` response means the Data Node must register again, for example after Master metadata has been reset.
+Heartbeat JSON includes `node_id`, CPU and memory percentages, disk total/used/free bytes, `chunk_count`, network I/O (`net_bytes_sent`, `net_bytes_recv`, `net_tx_kbps`, `net_rx_kbps`), and `timestamp_ms`. A `404` response means the Data Node must register again, for example after Master metadata has been reset.
 
 ## Data Node Internal API
 

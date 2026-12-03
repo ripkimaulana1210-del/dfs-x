@@ -23,6 +23,7 @@ Master memecah berkas menjadi chunk 256 KiB, menyimpan checksum SHA-256 pada met
 - `src/datanode/`: API internal, penyimpanan chunk, heartbeat, telemetri, dan replikasi.
 - `src/common/`: konfigurasi, hashing, dan skema API.
 - `src/web/`: file manager, pemeriksa distribusi chunk, monitoring, dan analitik benchmark.
+- `monitoring/`: konfigurasi scrape Prometheus (`prometheus.yml`) dan dashboard Grafana otomatis (`grafana/provisioning/`).
 - `benchmarks/`: runner eksperimen dan generator grafik. Data lama tetap tersedia; setiap hasil baru mencatat mode dan satuan ukuran.
 - `scripts/`: launcher cluster multi-proses lokal.
 - `tests/`: unit, integrasi, Data Node, dan UI.
@@ -50,10 +51,11 @@ Jalankan cluster utama dan buka `http://localhost:8000/`:
 
 ```powershell
 docker compose up -d --build
+docker compose --profile monitoring up -d --build  # Opsional: aktifkan Prometheus (:9090) & Grafana (:3000)
 docker compose ps
 ```
 
-Dashboard, Swagger, status cluster, dan event tersedia di `/`, `/docs`, `/api/cluster/status`, dan `/api/cluster/events`. Hentikan Data Node untuk demonstrasi kegagalan dengan `docker compose stop datanode-2`; hidupkan kembali dengan `docker compose start datanode-2`.
+Dashboard, Swagger, status cluster, event, dan metrik Prometheus tersedia di `/`, `/docs`, `/api/cluster/status`, `/api/cluster/events`, dan `/metrics` (CPU, RAM, disk, chunk, serta throughput jaringan TX/RX per node). Hentikan Data Node untuk demonstrasi kegagalan dengan `docker compose stop datanode-2`; hidupkan kembali dengan `docker compose start datanode-2`.
 
 Mode lokal menjalankan proses TCP terpisah, bukan Docker:
 

@@ -41,8 +41,28 @@ class HeartbeatWorker:
         self._interval_sec = config.heartbeat_interval_sec
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
-        # Prime psutil CPU percentage measurement baseline
+        # Prime psutil CPU and network I/O baselines
         psutil.cpu_percent(interval=None)
+        self._last_net_io = psutil.net_io_counters()
+        self._last_net_ts = time.monotonic()
+
+    def _sample_network_io(self) -> tuple[int, int, float, float]:
+        """Return (bytes_sent, bytes_recv, tx_kbps, rx_kbps) since the prior heartbeat."""
+        net = psutil.net_io_counters()
+        now = time.monotonic()
+        if net is None:
+            self._last_net_ts = now
+            return 0, 0, 0.0, 0.0
+        dt = max(0.05, now - self._last_net_ts)
+        prev = self._last_net_io
+        tx_kbps = 0.0
+        rx_kbps = 0.0
+        if prev is not None:
+            tx_kbps = max(0.0, (net.bytes_sent - prev.bytes_sent) / 1024.0 / dt)
+            rx_kbps = max(0.0, (net.bytes_recv - prev.bytes_recv) / 1024.0 / dt)
+        self._last_net_io = net
+        self._last_net_ts = now
+        return int(net.bytes_sent), int(net.bytes_recv), round(tx_kbps, 2), round(rx_kbps, 2)
 
     def start(self) -> None:
         if self._task is not None:
@@ -101,6 +121,7 @@ class HeartbeatWorker:
             return await self.register_once()
 
         disk_total, disk_used, disk_free = self._storage.get_disk_stats()
+        net_bytes_sent, net_bytes_recv, net_tx_kbps, net_rx_kbps = self._sample_network_io()
         payload = HeartbeatRequest(
             node_id=self._config.node_id,
             cpu_percent=float(psutil.cpu_percent(interval=None)),
@@ -109,6 +130,10 @@ class HeartbeatWorker:
             disk_used_bytes=disk_used,
             disk_free_bytes=disk_free,
             chunk_count=self._storage.chunk_count(),
+            net_bytes_sent=net_bytes_sent,
+            net_bytes_recv=net_bytes_recv,
+            net_tx_kbps=net_tx_kbps,
+            net_rx_kbps=net_rx_kbps,
             timestamp_ms=int(time.time() * 1000),
         )
         url = f"{self._config.master_url}/internal/heartbeat"
