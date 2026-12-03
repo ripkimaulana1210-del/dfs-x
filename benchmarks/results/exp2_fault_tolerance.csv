@@ -1,2 +1,2 @@
-files_tested,total_mb,killed_node,detection_time_sec,total_failover_recovery_sec,re_replication_exec_ms,chunks_re_replicated,integrity_during_failover_pct,integrity_after_recovery_pct
-20,10.0,datanode-2,5.19,5.19,507.64,26,100.0,100.0
+timestamp,source_mode,size_unit,files_tested,total_mb,killed_node,detection_time_sec,total_failover_recovery_sec,re_replication_exec_ms,chunks_re_replicated,integrity_during_failover_pct,integrity_after_recovery_pct
+2026-12-03T06:34:22,local_multiprocess_tcp_not_docker,decimal_MB,20,10.0,datanode-2,2.883,3.166,282.84,24,100.0,100.0

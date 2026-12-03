@@ -1,27 +1,27 @@
 {
-  "timestamp": "2026-12-02T17:17:09",
+  "timestamp": "2026-12-03T06:34:22",
   "exp1_100_files_50mb": {
     "nodes": 3,
     "replication_factor": 2,
     "chunk_size_kb": 256,
-    "master_api_latency_ms": 8.33,
+    "master_api_latency_ms": 6.84,
     "sequential": {
       "files_count": 100,
       "total_mb": 50.0,
       "concurrency": 1,
       "upload": {
-        "total_time_sec": 4.3403,
-        "throughput_mb_s": 11.52,
-        "throughput_files_s": 23.04,
-        "mean_latency_ms": 43.32,
-        "p95_latency_ms": 53.42
+        "total_time_sec": 3.2368,
+        "throughput_mb_s": 15.447,
+        "throughput_files_s": 30.894,
+        "mean_latency_ms": 32.28,
+        "p95_latency_ms": 37.9
       },
       "download": {
-        "total_time_sec": 4.0055,
-        "throughput_mb_s": 12.483,
-        "throughput_files_s": 24.966,
-        "mean_latency_ms": 38.76,
-        "p95_latency_ms": 49.19
+        "total_time_sec": 3.5808,
+        "throughput_mb_s": 13.963,
+        "throughput_files_s": 27.927,
+        "mean_latency_ms": 35.33,
+        "p95_latency_ms": 42.86
       }
     },
     "parallel": {
@@ -29,94 +29,100 @@
       "total_mb": 50.0,
       "concurrency": 6,
       "upload": {
-        "total_time_sec": 6.456,
-        "throughput_mb_s": 7.745,
-        "throughput_files_s": 15.49,
-        "mean_latency_ms": 383.55,
-        "p95_latency_ms": 1945.38
+        "total_time_sec": 3.8271,
+        "throughput_mb_s": 13.065,
+        "throughput_files_s": 26.129,
+        "mean_latency_ms": 225.57,
+        "p95_latency_ms": 312.73
       },
       "download": {
-        "total_time_sec": 3.7717,
-        "throughput_mb_s": 13.257,
-        "throughput_files_s": 26.513,
-        "mean_latency_ms": 221.46,
-        "p95_latency_ms": 360.03
+        "total_time_sec": 1.6243,
+        "throughput_mb_s": 30.783,
+        "throughput_files_s": 61.565,
+        "mean_latency_ms": 95.12,
+        "p95_latency_ms": 118.83
       }
     },
-    "upload_speedup": 0.672,
-    "upload_efficiency": 0.224,
-    "download_speedup": 1.062,
-    "download_efficiency": 0.354
+    "upload_speedup": 0.846,
+    "upload_efficiency": 0.282,
+    "download_speedup": 2.205,
+    "download_efficiency": 0.735,
+    "dataset_size_bytes": 50000000,
+    "size_unit": "decimal_MB",
+    "source_mode": "local_multiprocess_tcp_not_docker"
   },
   "exp2_fault_tolerance": {
     "files_tested": 20,
     "total_mb": 10.0,
     "killed_node": "datanode-2",
-    "detection_time_sec": 5.19,
-    "total_failover_recovery_sec": 5.19,
-    "re_replication_exec_ms": 507.64,
-    "chunks_re_replicated": 26,
+    "detection_time_sec": 2.883,
+    "total_failover_recovery_sec": 3.166,
+    "re_replication_exec_ms": 282.84,
+    "chunks_re_replicated": 24,
     "integrity_during_failover_pct": 100.0,
     "integrity_after_recovery_pct": 100.0
   },
+  "source_mode": "local_multiprocess_tcp_not_docker",
+  "size_unit": "decimal_MB",
   "exp3_scalability": {
     "workload_files": 48,
     "workload_mb": 24.0,
-    "seq_baseline_upload_sec": 3.9551,
-    "seq_baseline_download_sec": 1.9244,
+    "seq_baseline_upload_sec": 1.6084,
+    "seq_baseline_download_sec": 1.7071,
     "runs": [
       {
         "nodes": 2,
         "concurrency": 2,
         "workload_mb": 24.0,
-        "upload_time_sec": 2.0691,
-        "upload_throughput_mb_s": 11.599,
-        "upload_speedup": 1.912,
-        "upload_efficiency": 0.956,
-        "download_time_sec": 1.5653,
-        "download_throughput_mb_s": 15.332,
-        "download_speedup": 1.229,
-        "download_efficiency": 0.615
+        "upload_time_sec": 2.0644,
+        "upload_throughput_mb_s": 11.626,
+        "upload_speedup": 0.779,
+        "upload_efficiency": 0.39,
+        "download_time_sec": 0.964,
+        "download_throughput_mb_s": 24.897,
+        "download_speedup": 1.771,
+        "download_efficiency": 0.885
       },
       {
         "nodes": 4,
         "concurrency": 4,
         "workload_mb": 24.0,
-        "upload_time_sec": 1.7755,
-        "upload_throughput_mb_s": 13.517,
-        "upload_speedup": 2.228,
-        "upload_efficiency": 0.557,
-        "download_time_sec": 1.3027,
-        "download_throughput_mb_s": 18.423,
-        "download_speedup": 1.477,
-        "download_efficiency": 0.369
+        "upload_time_sec": 1.2506,
+        "upload_throughput_mb_s": 19.191,
+        "upload_speedup": 1.286,
+        "upload_efficiency": 0.322,
+        "download_time_sec": 0.7029,
+        "download_throughput_mb_s": 34.145,
+        "download_speedup": 2.429,
+        "download_efficiency": 0.607
       },
       {
         "nodes": 8,
         "concurrency": 8,
         "workload_mb": 24.0,
-        "upload_time_sec": 2.9985,
-        "upload_throughput_mb_s": 8.004,
-        "upload_speedup": 1.319,
-        "upload_efficiency": 0.165,
-        "download_time_sec": 1.97,
-        "download_throughput_mb_s": 12.183,
-        "download_speedup": 0.977,
-        "download_efficiency": 0.122
+        "upload_time_sec": 1.7983,
+        "upload_throughput_mb_s": 13.346,
+        "upload_speedup": 0.894,
+        "upload_efficiency": 0.112,
+        "download_time_sec": 0.9218,
+        "download_throughput_mb_s": 26.035,
+        "download_speedup": 1.852,
+        "download_efficiency": 0.231
       },
       {
         "nodes": 16,
         "concurrency": 16,
         "workload_mb": 24.0,
-        "upload_time_sec": 2.3652,
-        "upload_throughput_mb_s": 10.147,
-        "upload_speedup": 1.672,
-        "upload_efficiency": 0.105,
-        "download_time_sec": 1.7348,
-        "download_throughput_mb_s": 13.835,
-        "download_speedup": 1.109,
-        "download_efficiency": 0.069
+        "upload_time_sec": 1.6565,
+        "upload_throughput_mb_s": 14.488,
+        "upload_speedup": 0.971,
+        "upload_efficiency": 0.061,
+        "download_time_sec": 1.0181,
+        "download_throughput_mb_s": 23.574,
+        "download_speedup": 1.677,
+        "download_efficiency": 0.105
       }
-    ]
+    ],
+    "dataset_size_bytes": 24000000
   }
 }

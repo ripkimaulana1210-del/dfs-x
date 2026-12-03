@@ -1,0 +1,5 @@
+nodes,concurrency,workload_mb,upload_time_sec,upload_throughput_mb_s,upload_speedup,upload_efficiency,download_time_sec,download_throughput_mb_s,download_speedup,download_efficiency
+2,2,24.0,2.0691,11.599,1.912,0.956,1.5653,15.332,1.229,0.615
+4,4,24.0,1.7755,13.517,2.228,0.557,1.3027,18.423,1.477,0.369
+8,8,24.0,2.9985,8.004,1.319,0.165,1.97,12.183,0.977,0.122
+16,16,24.0,2.3652,10.147,1.672,0.105,1.7348,13.835,1.109,0.069
