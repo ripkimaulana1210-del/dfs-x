@@ -29,10 +29,17 @@ async def _test_web_ui_landing_and_static_assets() -> None:
             assert "DFS-X Cloud Storage" in index_resp.text
             assert "Get Started" in index_resp.text
             assert "/static/assets/hero-bg.jpg" in index_resp.text
+            assert "/static/scrollbars.js" in index_resp.text
 
             css_resp = await mc.get("/static/styles.css")
             assert css_resp.status_code == 200
             assert ".landing-screen" in css_resp.text
+            assert "scrollbar-width: none" in css_resp.text
+            assert ".overlay-scrollbar-layer" in css_resp.text
+
+            scrollbar_js_resp = await mc.get("/static/scrollbars.js")
+            assert scrollbar_js_resp.status_code == 200
+            assert "setPointerCapture" in scrollbar_js_resp.text
 
             js_resp = await mc.get("/static/app.js")
             assert js_resp.status_code == 200

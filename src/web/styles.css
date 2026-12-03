@@ -35,6 +35,92 @@ body {
   line-height: 1.5;
 }
 
+/* Hide native scrollbar chrome while leaving every element natively scrollable. */
+html,
+body,
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.overlay-scrollbar-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.overlay-scrollbar {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0.62;
+  transition: opacity 160ms ease;
+}
+
+.overlay-scrollbar.is-active,
+.overlay-scrollbar:hover,
+.overlay-scrollbar:focus-within {
+  opacity: 1;
+}
+
+.overlay-scrollbar--vertical {
+  width: 12px;
+}
+
+.overlay-scrollbar--horizontal {
+  height: 12px;
+}
+
+.overlay-scrollbar-thumb {
+  position: absolute;
+  display: block;
+  min-width: 24px;
+  min-height: 24px;
+  border: 0;
+  border-radius: 9999px;
+  background: rgba(100, 116, 139, 0.58);
+  opacity: 0.76;
+  pointer-events: auto;
+  touch-action: none;
+  transition: background-color 160ms ease, opacity 160ms ease;
+  cursor: grab;
+}
+
+.overlay-scrollbar-thumb:hover,
+.overlay-scrollbar-thumb:focus-visible {
+  background: rgba(71, 85, 105, 0.84);
+  opacity: 1;
+  outline: none;
+}
+
+.overlay-scrollbar-thumb:active,
+.overlay-scrollbar.is-dragging .overlay-scrollbar-thumb {
+  cursor: grabbing;
+}
+
+.overlay-scrollbar--vertical .overlay-scrollbar-thumb {
+  top: 0;
+  right: 3px;
+  width: 6px;
+  min-width: 0;
+}
+
+.overlay-scrollbar--horizontal .overlay-scrollbar-thumb {
+  bottom: 3px;
+  left: 0;
+  height: 6px;
+  min-height: 0;
+}
+
 .hidden {
   display: none !important;
 }
