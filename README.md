@@ -102,6 +102,32 @@ docker compose -f docker-compose.scale.yml down
 
 Ulangi dengan `--scale datanode=2`, `8`, dan `16`. Perintah benchmark `--target-url` mengukur beban 100 berkas; hasilnya disimpan sebagai `docker_live.json`. Jalankan tiap konfigurasi pada host dan beban yang sama, dan arsipkan hasil setiap run sebelum menimpa file keluaran.
 
+
+## Alur Kontribusi
+
+Pengembangan DFS-X dilakukan melalui repository Git. Sebelum mengubah kode atau dokumentasi, ambil pembaruan terbaru dari branch utama:
+
+```powershell
+git pull origin main
+```
+
+Setelah perubahan selesai, periksa file yang berubah dan jalankan pengujian yang relevan:
+
+```powershell
+git status
+python -m pytest -q
+```
+
+Jika perubahan sudah siap, simpan dalam commit dengan pesan yang menjelaskan pekerjaan, lalu kirim ke repository:
+
+```powershell
+git add .
+git commit -m "Perjelas dokumentasi penggunaan DFS-X"
+git push origin main
+```
+
+Untuk perubahan yang lebih besar atau berisiko memengaruhi implementasi anggota lain, gunakan branch terpisah dan ajukan Pull Request agar perubahan dapat ditinjau sebelum digabungkan. Pastikan identitas Git lokal (`user.name` dan `user.email`) menggunakan akun yang terhubung ke GitHub agar kontribusi tercatat pada profil yang benar.
+
 ## Hasil Benchmark & Catatan Verifikasi
 
 - CSV, JSON, dan gambar benchmark berada di `benchmarks/results/`.
